@@ -26,7 +26,7 @@ import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -777,6 +777,11 @@ class Handler(BaseHTTPRequestHandler):
                 pin, free = setting(con, "pin"), setting(con, "cloudflare")
             return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION, "cloudflare": bool(free),
                                     "open": not pin or self.inside() or self.has_key(pin)})
+        if path == "api/timers":
+            with session() as con:
+                waiting = setting(con, "timers") or []
+            return self.reply(200, [{**{k: t.get(k) for k in ("id", "label", "title", "phone")},
+                                     "left": round((t["end"] - now()) / 1000)} for t in waiting])
         if path == "api/phones":
             return self.reply(200, phone.phones())
         if path == "api/backup":

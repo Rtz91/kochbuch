@@ -30,6 +30,8 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 
 Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. **Auch bei Stummschaltung** klingelt selbst bei lautlosem Handy, dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen. Mit **Ausprobieren** prüfst du es.
 
+Unter **Mehr > Laufende Timer** oder über die Uhr auf der Startseite siehst du alle Timer und Pizzateig-Erinnerungen der Familie, die an ein Handy gehen, und kannst sie beenden. Ein Tippen auf den Timer unten am Rand führt auch dorthin.
+
 Zeiten im Rezept bis zu sieben Tagen lassen sich als Timer antippen, zum Beispiel die Ruhezeit vom Pizzateig. Das Kochbuch muss auf dem Server weiterlaufen, nach einem Neustart kennt es die Timer noch. Gemeldet werden Name des Rezepts und Schritt, die Nachricht läuft über die Push-Dienste von Home Assistant, Google und Apple.
 
 ## Nährwerte

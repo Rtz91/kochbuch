@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -99,6 +99,7 @@ const serverApi = {
   async estimate(id, signal) { return this.wait(await this.call('POST', `api/recipes/${id}/nutrition`), signal); },
   phones() { return this.call('GET', 'api/phones'); },
   phoneTest(phone, loud) { return this.call('POST', 'api/phones/test', { phone, loud }); },
+  timers() { return this.call('GET', 'api/timers'); },
   async timerStart(timer) { return (await this.call('POST', 'api/timers', timer)).id; },
   timerStop(id) { return this.call('DELETE', `api/timers/${id}`); },
   async canDraw() { return (await this.call('GET', 'api/import')).bilder; },
@@ -357,7 +358,7 @@ function home() {
   if (!filters.includes(view.filter)) view.filter = 'Alle';
   mount(`
     <header class="top"><div>
-      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#pizza" aria-label="Pizzateig-Rechner" title="Pizzateig-Rechner">${icon('pizza')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
+      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><a class="round" href="#pizza" aria-label="Pizzateig-Rechner" title="Pizzateig-Rechner">${icon('pizza')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
       <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
     </div></header>
     <main>
@@ -1066,6 +1067,7 @@ const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   /
 async function more() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
+      <a href="#timer">${icon('clock')}<span><b>Laufende Timer</b><small>Alle Timer und Erinnerungen sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
       <div id="phones"></div><div id="lists"></div><div id="house"></div></main>`);
@@ -1257,20 +1259,65 @@ function tick() {
   const box = $('#timers');
   const shown = $$('.timer', box).map(n => Number(n.dataset.id));
   if (shown.join() !== timers.map(t => t.id).join()) {
-    box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}"><b></b><span>${esc(t.label)}</span><button>Beenden</button></div>`).join('');
+    box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}"><b></b><a href="#timer" aria-label="${esc(t.label)}, alle Timer ansehen">${esc(t.label)}</a><button>Beenden</button></div>`).join('');
     $$('.timer', box).forEach((n, i) => { const { id } = timers[i]; $('button', n).onclick = () => endTimer(id); });
   }
   let ringing = false;
   timers.forEach((t, i) => {
     const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000)), node = box.children[i];
-    const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60, s = String(left % 60).padStart(2, '0');
-    $('b', node).textContent = left ? (h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`) : 'Fertig';
+    $('b', node).textContent = left ? countdown(left) : 'Fertig';
     node.classList.toggle('done', !left);
     if (!left && Date.now() - t.end < 60_000) ringing = true;
   });
   if (ringing && Date.now() - (tick.last || 0) > 1900) { tick.last = Date.now(); beep(); }
+  if ($('#running')) paintRunning();
 }
+const countdown = left => {
+  const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60, s = String(left % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
 setInterval(tick, 500);
+
+/* Alle laufenden Timer: die von diesem Gerät und die, die der Server für ein Handy der Familie stellt. */
+let remote = [], remoteAt = 0;       // zuletzt bekannter Stand vom Server
+async function loadTimers() {
+  if (!api.timers) return;
+  remoteAt = Date.now();
+  const asked = timers.map(t => t.push);
+  let found;
+  try { found = await api.timers(); } catch { return; }
+  remote = found.map(t => ({ ...t, end: Date.now() + t.left * 1000 }));   // die Uhren müssen nicht gleich gehen
+  // Hat jemand einen Timer auf einem anderen Gerät beendet, hört er hier auch auf.
+  timers = timers.filter(t => !t.push || !asked.includes(t.push) || t.push === 'neu' || t.end < Date.now() + 5000 || remote.some(r => r.id === t.push));
+  if ($('#running')) paintRunning();
+}
+function activeTimers() {
+  const mine = timers.map(t => ({ key: `t${t.id}`, end: t.end, title: [t.dish, t.label].filter(Boolean).join(', '), phone: remote.find(r => r.id === t.push)?.phone, stop: () => endTimer(t.id) }));
+  const others = remote.filter(r => r.end > Date.now() && !timers.some(t => t.push === r.id)).map(r => ({
+    key: `s${r.id}`, end: r.end, title: r.title === 'Timer fertig' ? r.label : `${r.title}: ${r.label}`, phone: r.phone,
+    stop: async () => {
+      try { await api.timerStop(r.id); remote = remote.filter(x => x.id !== r.id); paintRunning(); } catch (err) { toast(err.message); }
+    } }));
+  return [...mine, ...others].sort((a, b) => a.end - b.end);
+}
+function paintRunning() {
+  const box = $('#running'), all = activeTimers(), key = JSON.stringify(all.map(t => [t.key, t.title, t.phone, new Date(t.end).getMinutes()]));
+  if (!box) return;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    const name = id => phones?.find(p => p.id === id)?.name;
+    box.innerHTML = all.length ? all.map(t => `<div class="run"><b></b><span><strong>${esc(t.title)}</strong><small>${clock(t.end)}${t.phone ? ` auf ${esc(name(t.phone) || 'dem Handy')}` : ', nur auf diesem Gerät'}</small></span><button class="btn" aria-label="${esc(t.title)} beenden">Beenden</button></div>`).join('')
+      : '<div class="empty"><h2>Gerade läuft kein Timer</h2><p>Tippe in einem Rezept auf eine Zeit oder lass dich im Pizzateig-Rechner erinnern.</p></div>';
+    $$('.run button', box).forEach((b, i) => b.onclick = () => { b.disabled = true; all[i].stop(); });
+  }
+  $$('.run', box).forEach((n, i) => { const left = Math.max(0, Math.ceil((all[i].end - Date.now()) / 1000)); $('b', n).textContent = left ? countdown(left) : 'Fertig'; n.classList.toggle('over0', !left); });
+  if (Date.now() - remoteAt > 10_000 && document.visibilityState === 'visible') loadTimers();
+}
+function timerPage() {
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Laufende Timer</h1></div></header><main class="edit" id="running"></main>`);
+  $('#cancel').onclick = () => goBack('mehr');
+  paintRunning(); loadTimers();
+}
 
 /* ---------- Hinzufügen: Foto, Link, Text ---------- */
 let running = null;
@@ -1713,7 +1760,7 @@ function pizza() {
           const seconds = Math.round((t - Date.now()) / 1000);
           if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, loud: Boolean(phone.loud) }));
         }
-        toast(ids.length === 1 ? 'Dein Handy erinnert dich einmal.' : `Dein Handy erinnert dich ${ids.length}-mal.`);
+        toast(ids.length === 1 ? 'Dein Handy erinnert dich einmal.' : `Dein Handy erinnert dich ${ids.length}-mal.`, 'Ansehen', () => { location.hash = 'timer'; });
       } else toast('Erinnerungen ausgeschaltet');
     } catch (err) { toast(err.message); }
     if (ids.length) store.set('kochbuch-pizza-erinnerung', { ids, key: planKey(rise), last: rise.steps.at(-1)[0] });
@@ -1893,6 +1940,7 @@ function render() {
   const hash = location.hash.slice(1);
   const tabbed = !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash);
   document.body.classList.toggle('tabbed', tabbed);
+  document.body.classList.toggle('timing', hash === 'timer');
   markTab(hash, tabbed);
   if ($('#ask').open) $('#ask').close();
   if (locked) { lockScreen(); return; }
@@ -1915,13 +1963,14 @@ function render() {
   else if (hash === 'ki') ideas();
   else if (hash === 'mehr') more();
   else if (hash === 'papierkorb') bin();
+  else if (hash === 'timer') timerPage();
   else if (hash === 'neu') edit(null);
   else if (kind === 'edit') edit(r);
   else if (kind === 'koch' && stepsOf(r).length) cook(r);
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -1934,7 +1983,7 @@ addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }
-  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
+  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
   await refresh();
