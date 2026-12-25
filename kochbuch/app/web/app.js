@@ -972,21 +972,22 @@ function warmth(t) {
   return x + (y - x) * (t - a) / (b - a);
 }
 const MAX_YEAST = 4;   // Prozent Frischhefe, mehr bringt nur Hefegeschmack
-function yeastShare(p) {
-  const base = RISE[p.rise].yeast * (RISE[p.rise].cold ? 1 : 2 ** (warmth(p.temp) - warmth(21))) * (1 + p.adjust / 100);
-  return { share: Math.min(MAX_YEAST, base), capped: base > MAX_YEAST };
+// Empfohlener Anteil in Prozent vom Mehl, auf zwei Stellen gerundet, wie er auch angezeigt wird.
+function advised(p) {
+  if (LEAVEN[p.leaven].wet) return { share: SOUR[p.rise] };
+  const fresh = RISE[p.rise].yeast * (RISE[p.rise].cold ? 1 : 2 ** (warmth(p.temp) - warmth(21)));
+  return { share: Math.max(.01, Math.round(Math.min(MAX_YEAST, fresh) * (p.leaven === 'dry' ? 1 / 3 : 1) * 100) / 100), capped: fresh > MAX_YEAST };
 }
+const percent = n => `${n.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
 
 function doughFor(p) {
   const total = p.count * p.weight, { wet } = LEAVEN[p.leaven];
-  const share = wet ? SOUR[p.rise] * (1 + p.adjust / 100) : yeastShare(p).share * (p.leaven === 'dry' ? 1 / 3 : 1);
+  const share = p.own ?? advised(p).share;
   const all = total / (1 + (p.water + p.salt + p.oil + (wet ? 0 : share)) / 100), lift = all * share / 100;
   const inFlour = wet ? lift / (1 + wet) : 0;
   return { total, flour: all - inFlour, water: all * p.water / 100 - inFlour * (wet || 0), salt: all * p.salt / 100, oil: all * p.oil / 100, lift };
 }
 const grams = n => (n >= 20 ? Math.round(n) : n >= 1 ? Math.round(n * 10) / 10 : Math.max(.01, Math.round(n * 100) / 100)).toLocaleString('de-DE', { useGrouping: false });
-
-const signed = n => (n ? `${n > 0 ? '+' : '−'}${Math.abs(n)} %` : 'wie berechnet');
 
 function pizzaRecipe(p) {
   const d = doughFor(p), rise = RISE[p.rise], tray = p.style === 'blech', leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
@@ -1003,16 +1004,16 @@ function pizzaRecipe(p) {
         : [`Abgedeckt ${rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
       tray ? 'Den Backofen auf 230 °C vorheizen. Den Teig auf dem geölten Blech mit den Fingern flach drücken und belegen.' : 'Den Backofen mit Stein oder Blech so heiß wie möglich vorheizen. Die Kugeln von der Mitte nach außen flach drücken und belegen.',
       tray ? '20 Minuten backen, bis der Rand goldbraun ist.' : '8 Minuten backen, bis der Rand braune Flecken hat. In einem Pizzaofen geht es viel schneller.'].join('\n'),
-    notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz und einer Gehzeit von ${rise.cold || `${p.rise} Stunden`}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}${p.adjust ? ` ${sour ? 'Sauerteig' : 'Hefe'} von Hand angepasst: ${signed(p.adjust)}.` : ''}`,
+    notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || `${p.rise} Stunden`}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}`,
   };
 }
 
 function pizza() {
-  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, adjust: 0, ...PIZZA.neapel };
+  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
   const p = saved && PIZZA[saved.style] && RISE[saved.rise] ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
   const chips = (key, list) => `<div class="chips wrapd">${list.map(([v, n]) => `<button type="button" class="chip" data-set="${key}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
-  const slide = (id, label, min, max, step) => `<label class="f slide" for="p-${id}"><span>${label}<output id="o-${id}"></output></span><input type="range" id="p-${id}" min="${min}" max="${max}" step="${step}"></label>`;
+  const num = (id, label, min, max, step) => `<div class="f num"><label for="p-${id}">${label}</label><div><button type="button" data-nudge="${id}" data-dir="-1" aria-label="Weniger">${icon('minus')}</button><input id="p-${id}" inputmode="decimal" autocomplete="off" data-min="${min}" data-max="${max}" data-step="${step}"><button type="button" data-nudge="${id}" data-dir="1" aria-label="Mehr">${icon('plus')}</button></div></div>`;
   app.innerHTML = `
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Pizzateig-Rechner</h1></div></header>
     <main class="edit pizza">
@@ -1021,17 +1022,31 @@ function pizza() {
       <fieldset><legend id="many"></legend><div class="serv"><button type="button" id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button type="button" id="more" aria-label="Mehr">${icon('plus')}</button></div></fieldset>
       <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', Object.entries(RISE).map(([k, v]) => [k, v.name]))}<span class="hint" id="riseinfo"></span></fieldset>
       <fieldset><legend>Womit soll er gehen?</legend>${chips('leaven', Object.entries(LEAVEN).map(([k, v]) => [k, v.name]))}</fieldset>
-      <div id="warm">${slide('temp', 'Temperatur in der Küche', 16, 32, 1)}</div>
-      ${slide('adjust', '<span id="fixname"></span>', -50, 100, 5)}<span class="hint" id="fixinfo"></span>
-      ${slide('weight', 'Teig pro Stück', 150, 1200, 10)}
-      ${slide('water', 'Wasseranteil', 50, 85, 1)}
-      ${slide('salt', 'Salz', 1, 4, .1)}
-      ${slide('oil', 'Olivenöl', 0, 8, .5)}
+      <div id="warm">${num('temp', 'Temperatur in der Küche', 16, 32, 1)}</div>
+      ${num('weight', 'Teig pro Stück', 100, 1500, 5)}
+      <h2 class="share">Prozent vom Mehl</h2>
+      ${num('own', '<span id="ownname"></span>', 0, 0, 0)}<p class="hint" id="owninfo"></p><button type="button" class="link" id="advise">Empfehlung übernehmen</button>
+      ${num('water', 'Wasser', 50, 90, 1)}
+      ${num('salt', 'Salz', 0, 5, .1)}
+      ${num('oil', 'Olivenöl', 0, 10, .5)}
       <button class="btn main wide" id="keep">Als Rezept speichern</button>
       <button class="btn wide" id="back0">Zurücksetzen</button>
     </main>`;
-  const UNIT = { weight: n => `${n} g`, temp: n => `${n} °C`, adjust: signed };
-  const sliders = ['temp', 'adjust', 'weight', 'water', 'salt', 'oil'];
+  const show = { weight: n => `${n} g`, temp: n => `${n} °C` };
+  const value = k => (k === 'own' ? p.own ?? advised(p).share : p[k]);
+  const limits = k => { const box = $(`#p-${k}`).dataset; return k !== 'own' ? [Number(box.min), Number(box.max), Number(box.step)]
+    : LEAVEN[p.leaven].wet ? [5, 50, 1] : [.01, 5, null]; };
+  const change = (k, n) => {
+    const [min, max] = limits(k);
+    n = Math.round(Math.min(max, Math.max(min, n)) * 100) / 100;
+    if (k === 'own') p.own = n === advised(p).share ? null : n; else p[k] = n;
+    if (k === 'temp') p.own = null;   // die Empfehlung gilt neu
+    paint();
+  };
+  const nudge = (k, dir) => {
+    const now = value(k), step = limits(k)[2] ?? (now < 1 || (now === 1 && dir < 0) ? .01 : .1), at = now / step;
+    change(k, (dir > 0 ? Math.floor(at + 1e-6) + 1 : Math.ceil(at - 1e-6) - 1) * step);
+  };
   const paint = () => {
     const d = doughFor(p), tray = p.style === 'blech', sour = Boolean(LEAVEN[p.leaven].wet);
     $('#dough').innerHTML = [['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])]
@@ -1045,20 +1060,38 @@ function pizza() {
     $('#riseinfo').textContent = sour ? 'Sauerteig braucht mindestens 8 Stunden. Das Auffrischen vorher kommt noch dazu.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
     const cold = Boolean(RISE[p.rise].cold);
     $('#warm').hidden = cold || sour;
-    $('#fixname').textContent = sour ? 'Sauerteig anpassen' : 'Hefe anpassen';
-    $('#fixinfo').textContent = !sour && yeastShare(p).capped ? 'Mehr Hefe bringt hier nichts mehr. Gib dem Teig lieber mehr Zeit oder einen wärmeren Platz.'
-      : `${sour ? 'Die Temperatur ändert bei Sauerteig vor allem die Zeit: Wärme macht ihn schneller. ' : cold ? 'Im Kühlschrank spielt die Küchentemperatur kaum eine Rolle. ' : ''}Ging der Teig beim letzten Mal zu langsam, nimm mehr. War er zu schnell reif, nimm weniger.`;
-    sliders.forEach(k => { $(`#p-${k}`).value = p[k]; $(`#o-${k}`).textContent = UNIT[k] ? UNIT[k](p[k]) : `${p[k].toLocaleString('de-DE')} %`; });
+    const tip = advised(p);
+    $('#ownname').textContent = LEAVEN[p.leaven].part;
+    $('#owninfo').textContent = `Unsere Empfehlung: ${percent(tip.share)}${cold || sour ? '' : ` bei ${p.temp} °C`}. ${tip.capped ? 'Mehr Hefe bringt hier nichts mehr. Gib dem Teig lieber mehr Zeit oder einen wärmeren Platz.' : 'Ging der Teig zu langsam, nimm etwas mehr. War er zu schnell reif, nimm weniger.'}`;
+    $('#advise').hidden = p.own == null;
+    ['temp', 'weight', 'own', 'water', 'salt', 'oil'].forEach(k => { $(`#p-${k}`).value = (show[k] || percent)(value(k)); });
     store.set('kochbuch-pizza', p);
   };
   $$('[data-set]').forEach(b => b.onclick = () => {
     const { set, v } = b.dataset;
+    if (set !== 'style') p.own = null;
     if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet && !SOUR[p.rise]) p.rise = 24; }
     else if (set === 'rise') p.rise = Number(v);
     else { const { weight, water, salt, oil } = PIZZA[v]; Object.assign(p, { style: v, weight, water, salt, oil }); if (v === 'blech') p.count = Math.min(p.count, 2); }
     paint();
   });
-  sliders.forEach(k => $(`#p-${k}`).oninput = e => { p[k] = Number(e.target.value); paint(); });
+  $$('.num input').forEach(box => {
+    const k = box.id.slice(2);
+    box.onfocus = () => box.select();
+    box.onchange = () => { const n = parseFloat(box.value.replace(',', '.')); if (Number.isFinite(n)) change(k, n); else paint(); };
+    box.onkeydown = e => { if (e.key === 'Enter') box.blur(); };
+  });
+  // Gedrückt halten zählt weiter.
+  $$('[data-nudge]').forEach(b => {
+    let timer;
+    const run = () => nudge(b.dataset.nudge, Number(b.dataset.dir)), stop = () => { clearTimeout(timer); timer = null; };
+    const again = () => { if (!b.isConnected) return; b.held = true; run(); timer = setTimeout(again, 80); };
+    b.onpointerdown = () => { b.held = false; stop(); timer = setTimeout(again, 450); };
+    b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+    b.oncontextmenu = e => e.preventDefault();
+    b.onclick = () => { if (!b.held) run(); b.held = false; };
+  });
+  $('#advise').onclick = () => { p.own = null; paint(); };
   $('#less').onclick = () => { p.count = Math.max(1, p.count - 1); paint(); };
   $('#more').onclick = () => { p.count = Math.min(60, p.count + 1); paint(); };
   $('#cancel').onclick = () => goBack('');

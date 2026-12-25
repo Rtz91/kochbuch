@@ -28,7 +28,7 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 
 ## Pizzateig-Rechner
 
-Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Mit **Hefe anpassen** korrigierst du die Menge nach eigener Erfahrung.
+Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.
 
 ## Einkaufsliste
 
