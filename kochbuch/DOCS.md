@@ -36,7 +36,7 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.
 
-Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und Backzeit im Rezept. Unter **Erweitert** stellst du ein, wie oft und wie lange du knetest und wie lange der Teig dazwischen ruht.
+Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und Backzeit im Rezept. Unter **Erweitert** stellst du jede Knetrunde und jede Pause einzeln ein, zum Beispiel 5 Minuten kneten, 15 Minuten Pause, 8 Minuten kneten.
 
 ## Einkaufsliste
 

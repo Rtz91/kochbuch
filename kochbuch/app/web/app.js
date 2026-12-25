@@ -1117,13 +1117,15 @@ const BAKE = {
 };
 BAKE.home.duenn = BAKE.home.neapel;
 
+// p.phases wechselt ab: kneten, Pause, kneten … in Minuten.
+const span = n => n === 1 ? '1 Minute' : `${n} Minuten`;
+const pauses = p => p.phases.reduce((sum, n, i) => sum + (i % 2 ? n : 0), 0);
 function kneading(p, extra) {
-  const time = p.knead === 1 ? '1 Minute' : `${p.knead} Minuten`, done = 'bis der Teig glatt und elastisch ist. Er ist fertig, wenn du ein kleines Stück dünn ausziehen kannst, ohne dass es gleich reißt.';
-  const steps = [`Salz${extra} zugeben und ${time} kneten${p.rounds > 1 ? '. Der Teig darf noch rau sein.' : `, ${done}`}`];
-  for (let i = 2; i <= p.rounds; i++) steps.push(
-    `Abgedeckt ${p.rest} Minuten ruhen lassen. ${i === 2 ? 'In der Pause baut sich das Glutengerüst auf, und der Teig entspannt sich.' : ''}`.trim(),
-    `Noch einmal ${time} kneten${i === p.rounds ? `, ${done}` : '.'}`);
-  return steps;
+  return p.phases.map((n, i) => {
+    if (i % 2) return `Abgedeckt ${span(n)} ruhen lassen.${i === 1 ? ' In der Pause baut sich das Glutengerüst auf, und der Teig entspannt sich.' : ''}`;
+    const last = i === p.phases.length - 1;
+    return `${i ? 'Noch einmal' : `Salz${extra} zugeben und`} ${span(n)} kneten${last ? ', bis der Teig glatt und elastisch ist. Er ist fertig, wenn du ein kleines Stück dünn ausziehen kannst, ohne dass es gleich reißt.' : i ? '.' : '. Der Teig darf noch rau sein.'}`;
+  });
 }
 
 function pizzaRecipe(p) {
@@ -1131,23 +1133,27 @@ function pizzaRecipe(p) {
   const shape = tray ? `Den Teig in ${p.count} ${p.count === 1 ? 'Stück' : 'Stücke'} teilen und locker rund formen.` : `Den Teig in ${p.count} ${p.count === 1 ? 'Kugel' : 'Kugeln'} zu je ${p.weight} g teilen und straff rund formen.`;
   return {
     ...EMPTY, title: PIZZA[p.style].title + (sour ? ' mit Sauerteig' : ''), categories: ['Grundrezept'], tags: ['Pizza'],
-    servings: p.count, unit: tray ? 'Bleche' : 'Pizzen', prep: 15 + p.rounds * p.knead, cook: BAKE[p.oven][p.style][0] * (p.oven === 'stone' ? p.count : 1), difficulty: 'einfach',
+    servings: p.count, unit: tray ? 'Bleche' : 'Pizzen', prep: 15 + p.phases.reduce((a, b) => a + b) - pauses(p), cook: BAKE[p.oven][p.style][0] * (p.oven === 'stone' ? p.count : 1), difficulty: 'einfach',
     ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)${p.oven === 'home' ? ' oder Weizenmehl 550' : ''}`, `${grams(d.water)} ml Wasser`, `${grams(d.salt)} g Salz`,
       `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
     steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.', 'Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.']
       : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
       ...kneading(p, d.oil ? ' und Olivenöl' : ''),
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
-        : [`Abgedeckt ${p.rise === 2 ? `${Math.max(30, 90 - (p.rounds - 1) * p.rest)} Minuten` : rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
+        : [`Abgedeckt ${p.rise === 2 ? `${Math.max(30, 90 - pauses(p))} Minuten` : rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
       ...BAKE[p.oven][p.style].slice(1)].join('\n'),
     notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || `${p.rise} Stunden`}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}`,
   };
 }
 
 function pizza() {
-  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, oven: 'stone', rounds: 2, knead: 5, rest: 20, ...PIZZA.neapel };
+  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, oven: 'stone', phases: [5, 15, 8], ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
   const p = saved && PIZZA[saved.style] && RISE[saved.rise] ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
+  if (saved?.rounds) {   // Stand 0.11.0: gleiche Zeit für alle Runden
+    p.phases = Array.from({ length: saved.rounds * 2 - 1 }, (_, i) => i % 2 ? saved.rest : saved.knead);
+    p.rounds = undefined;
+  }
   const chips = (key, list) => `<div class="chips wrapd">${list.map(([v, n]) => `<button type="button" class="chip" data-set="${key}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
   const num = (id, label, min, max, step) => `<div class="f num"><label for="p-${id}">${label}</label><div><button type="button" data-nudge="${id}" data-dir="-1" aria-label="Weniger">${icon('minus')}</button><input id="p-${id}" inputmode="decimal" autocomplete="off" data-min="${min}" data-max="${max}" data-step="${step}"><button type="button" data-nudge="${id}" data-dir="1" aria-label="Mehr">${icon('plus')}</button></div></div>`;
   app.innerHTML = `
@@ -1167,21 +1173,21 @@ function pizza() {
       ${num('salt', 'Salz', 0, 5, .1)}
       ${num('oil', 'Olivenöl', 0, 10, .5)}
       <details class="extra" id="extra"><summary><span><b>Erweitert</b><small id="phases"></small></span></summary>
-        ${num('rounds', 'Wie oft kneten?', 1, 4, 1)}
-        ${num('knead', 'Kneten pro Runde', 1, 20, 1)}
-        ${num('rest', 'Ruhe zwischen den Runden', 5, 60, 5)}</details>
+        <div id="phasebox"></div>
+        <div class="acts"><button type="button" class="btn" id="addround">${icon('plus')}Runde</button><button type="button" class="btn" id="cutround">${icon('minus')}Letzte Runde</button></div></details>
       <button class="btn main wide" id="keep">Als Rezept speichern</button>
       <button class="btn wide" id="back0">Zurücksetzen</button>
     </main>`;
-  const show = { weight: n => `${n} g`, temp: n => `${n} °C`, rounds: n => `${n}-mal`, knead: n => `${n} Min.`, rest: n => `${n} Min.` };
-  const value = k => (k === 'own' ? p.own ?? advised(p).share : p[k]);
+  const show = { weight: n => `${n} g`, temp: n => `${n} °C` };
+  const phase = k => /^ph\d$/.test(k) ? Number(k[2]) : -1;
+  const value = k => (phase(k) >= 0 ? p.phases[phase(k)] : k === 'own' ? p.own ?? advised(p).share : p[k]);
   const limits = k => { const box = $(`#p-${k}`).dataset; return k !== 'own' ? [Number(box.min), Number(box.max), Number(box.step)]
     : LEAVEN[p.leaven].wet ? [5, 50, 1] : [.01, 5, null]; };
   const change = (k, n) => {
     const [min, max] = limits(k);
-    if (['rounds', 'knead', 'rest'].includes(k)) n = Math.round(n);
     n = Math.round(Math.min(max, Math.max(min, n)) * 100) / 100;
-    if (k === 'own') p.own = n === advised(p).share ? null : n; else p[k] = n;
+    if (phase(k) >= 0) p.phases[phase(k)] = Math.round(n);
+    else if (k === 'own') p.own = n === advised(p).share ? null : n; else p[k] = n;
     if (k === 'temp') p.own = null;   // die Empfehlung gilt neu
     paint();
   };
@@ -1206,9 +1212,11 @@ function pizza() {
     $('#ownname').textContent = LEAVEN[p.leaven].part;
     $('#owninfo').textContent = `Unsere Empfehlung: ${percent(tip.share)}${cold || sour ? '' : ` bei ${p.temp} °C`}. ${tip.capped ? 'Mehr Hefe bringt hier nichts mehr. Gib dem Teig lieber mehr Zeit oder einen wärmeren Platz.' : 'Ging der Teig zu langsam, nimm etwas mehr. War er zu schnell reif, nimm weniger.'}`;
     $('#advise').hidden = p.own == null;
-    $('#phases').textContent = p.rounds === 1 ? `Einmal ${p.knead} Min. kneten` : `${p.rounds}-mal ${p.knead} Min. kneten, dazwischen ${p.rest} Min. Ruhe`;
-    $('#p-rest').closest('.num').hidden = p.rounds === 1;
-    ['rounds', 'knead', 'rest', 'temp', 'weight', 'own', 'water', 'salt', 'oil'].forEach(k => { $(`#p-${k}`).value = (show[k] || percent)(value(k)); });
+    $('#phases').textContent = p.phases.map((n, i) => `${n} Min. ${i % 2 ? 'Pause' : 'kneten'}`).join(', ');
+    $('#addround').disabled = p.phases.length >= 7;
+    $('#cutround').disabled = p.phases.length <= 1;
+    p.phases.forEach((n, i) => { $(`#p-ph${i}`).value = `${n} Min.`; });
+    ['temp', 'weight', 'own', 'water', 'salt', 'oil'].forEach(k => { $(`#p-${k}`).value = (show[k] || percent)(value(k)); });
     store.set('kochbuch-pizza', p);
   };
   $$('[data-set]').forEach(b => b.onclick = () => {
@@ -1220,22 +1228,32 @@ function pizza() {
     else { const { weight, water, salt, oil } = PIZZA[v]; Object.assign(p, { style: v, weight, water, salt, oil }); if (v === 'blech') p.count = Math.min(p.count, 2); }
     paint();
   });
-  $$('.num input').forEach(box => {
-    const k = box.id.slice(2);
-    box.onfocus = () => box.select();
-    box.onchange = () => { const n = parseFloat(box.value.replace(',', '.')); if (Number.isFinite(n)) change(k, n); else paint(); };
-    box.onkeydown = e => { if (e.key === 'Enter') box.blur(); };
-  });
-  // Gedrückt halten zählt weiter.
-  $$('[data-nudge]').forEach(b => {
-    let timer;
-    const run = () => nudge(b.dataset.nudge, Number(b.dataset.dir)), stop = () => { clearTimeout(timer); timer = null; };
-    const again = () => { if (!b.isConnected) return; b.held = true; run(); timer = setTimeout(again, 80); };
-    b.onpointerdown = () => { b.held = false; stop(); timer = setTimeout(again, 450); };
-    b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
-    b.oncontextmenu = e => e.preventDefault();
-    b.onclick = () => { if (!b.held) run(); b.held = false; };
-  });
+  const wire = root => {
+    $$('.num input', root).forEach(box => {
+      const k = box.id.slice(2);
+      box.onfocus = () => box.select();
+      box.onchange = () => { const n = parseFloat(box.value.replace(',', '.')); if (Number.isFinite(n)) change(k, n); else paint(); };
+      box.onkeydown = e => { if (e.key === 'Enter') box.blur(); };
+    });
+    // Gedrückt halten zählt weiter.
+    $$('[data-nudge]', root).forEach(b => {
+      let timer;
+      const run = () => nudge(b.dataset.nudge, Number(b.dataset.dir)), stop = () => { clearTimeout(timer); timer = null; };
+      const again = () => { if (!b.isConnected) return; b.held = true; run(); timer = setTimeout(again, 80); };
+      b.onpointerdown = () => { b.held = false; stop(); timer = setTimeout(again, 450); };
+      b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+      b.oncontextmenu = e => e.preventDefault();
+      b.onclick = () => { if (!b.held) run(); b.held = false; };
+    });
+  };
+  const drawPhases = () => {
+    $('#phasebox').innerHTML = p.phases.map((_, i) => i % 2 ? num(`ph${i}`, 'Pause', 1, 120, 1) : num(`ph${i}`, `${i / 2 + 1}. Kneten`, 1, 30, 1)).join('');
+    wire($('#phasebox'));
+  };
+  wire(app);
+  drawPhases();
+  $('#addround').onclick = () => { p.phases.push(15, 5); drawPhases(); paint(); };
+  $('#cutround').onclick = () => { p.phases.length -= 2; drawPhases(); paint(); };
   $('#advise').onclick = () => { p.own = null; paint(); };
   $('#less').onclick = () => { p.count = Math.max(1, p.count - 1); paint(); };
   $('#more').onclick = () => { p.count = Math.min(60, p.count + 1); paint(); };
