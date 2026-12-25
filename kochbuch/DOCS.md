@@ -1,0 +1,62 @@
+# Kochbuch
+
+## Installieren mit Home Assistant OS
+
+Der Raspberry Pi braucht ein 64-Bit-System.
+
+1. In Home Assistant unter **Einstellungen > Apps** die App **Samba share** installieren und starten.
+2. Am Computer die Netzwerkfreigabe des Home Assistant öffnen und den ganzen Ordner `kochbuch` in den Ordner `local_apps` kopieren. Je nach Version heißt dieser Ordner `addons`.
+3. Im App-Store oben rechts im Menü **Nach Updates suchen** wählen und die Seite neu laden. Unter **Lokale Apps** erscheint **Kochbuch**.
+4. **Installieren** und danach **Starten**. Der erste Aufbau braucht Internet und dauert auf dem Raspberry Pi einige Minuten.
+5. **In Seitenleiste anzeigen** einschalten.
+
+## Auf den Homescreen legen
+
+Im Heimnetz `http://ADRESSE-DES-HOME-ASSISTANT:8099` im Browser öffnen.
+
+- **iPhone:** in Safari auf Teilen und dann **Zum Home-Bildschirm** tippen.
+- **Android:** im Chrome-Menü **Zum Startbildschirm hinzufügen** wählen. Ohne HTTPS entsteht dort nur eine Verknüpfung.
+
+## Rezepte importieren
+
+Tippe auf **+ Rezept**. Jeder Import öffnet einen Vorschlag, den du prüfst und dann speicherst.
+
+- **Link:** Viele Rezeptseiten lassen sich direkt übernehmen, ohne KI.
+- **Foto oder Text:** Dafür braucht Home Assistant einen KI-Dienst, der Bilder lesen kann, zum Beispiel Google Gemini oder OpenAI. Einrichten unter **Einstellungen > Geräte & Dienste > Integration hinzufügen**. Gibt es mehrere, wähle unter **Einstellungen > System > KI** den Dienst für die Datengenerierung.
+
+Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an den gewählten Anbieter. Bei einem fertigen Gericht sind Zutaten und Mengen geschätzt.
+
+## Pizzateig-Rechner
+
+Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Mit **Hefe anpassen** korrigierst du die Menge nach eigener Erfahrung.
+
+## Einkaufsliste
+
+**Auf die Einkaufsliste** in einem Rezept schickt die Zutaten an eine To-do-Liste in Home Assistant, passend zur gewählten Portionszahl. Unter **Einkauf** siehst du die Liste, hakst ab und ergänzt eigene Einträge. Gibt es mehrere Listen, wählst du dort einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
+
+## Wochenplan
+
+Unter **Woche** verteilst du Gerichte auf Tage. **Einkaufsliste daraus machen** fasst gleiche Zutaten aller Gerichte zusammen, die in der Woche noch kommen.
+
+## Papierkorb
+
+Gelöschte Rezepte liegen 30 Tage unter **Mehr > Papierkorb**.
+
+## Familien-PIN
+
+Ohne PIN kann jeder im Heimnetz über Port 8099 Rezepte ansehen, ändern und löschen. Öffne das Kochbuch über die Seitenleiste von Home Assistant und lege unter **Mehr** eine PIN fest. Jedes Gerät fragt auf der Website einmal danach. In der Seitenleiste braucht es keine PIN, weil Home Assistant dort schon die Anmeldung prüft. Eine vergessene PIN legst du auf demselben Weg neu fest.
+
+## Sicherung und Umzug
+
+Unter **Mehr > Sicherung** lädst du alles als eine Datei herunter, am besten auf der Website im Browser. Beim Einspielen kommen fehlende Rezepte dazu, vorhandene bleiben unverändert.
+
+## Aktualisieren
+
+Den Inhalt des neuen Ordners `kochbuch` in den vorhandenen Ordner in `local_apps` (oder `addons`) kopieren und alles ersetzen, im App-Store **Nach Updates suchen** wählen und beim Kochbuch auf **Aktualisieren** tippen. Die Rezepte bleiben erhalten, solange die App nicht deinstalliert wird.
+
+## Gut zu wissen
+
+- Rezepte und Bilder liegen auf dem eigenen Gerät und sind in den Backups von Home Assistant enthalten.
+- Gib Port 8099 nicht im Router frei, auch nicht mit PIN. Du kannst ihn in der App unter **Konfiguration** abschalten, dann geht es nur noch über Home Assistant.
+- Bildschirm-wach-halten beim Kochen und das Lesen ohne Verbindung erlauben Browser nur über HTTPS.
+- Ein Timer klingelt nur, solange das Kochbuch geöffnet und der Bildschirm an ist.

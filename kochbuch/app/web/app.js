@@ -1,0 +1,1086 @@
+'use strict';
+/* Kochbuch: Oberfläche ohne Framework.
+   Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #mehr, #papierkorb */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const app = $('#app');
+
+const CATEGORIES = ['Frühstück', 'Vorspeise', 'Suppe', 'Salat', 'Hauptgericht', 'Beilage', 'Dessert',
+  'Kuchen & Gebäck', 'Brot', 'Soße & Dip', 'Getränk', 'Grundrezept'];
+
+const ICONS = {
+  plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', back: 'M15 5l-7 7 7 7', x: 'M6 6l12 12M18 6L6 18',
+  search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM16.2 16.2L21 21',
+  heart: 'M12 20S3.5 15 3.5 9A4.6 4.6 0 0112 6.6 4.6 4.6 0 0120.500 9c0 6-8.500 11-8.500 11z',
+  pen: 'M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19zM14 6.500l3.500 3.500',
+  clock: 'M12 7a7 7 0 100 14 7 7 0 000-14zM12 10.500V14l2 1.500M9.500 3h5',
+  dice: 'M5 4h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
+  pizza: 'M12 21L3.500 6.500C9 3 15 3 20.500 6.500zM5.200 9.400c4.500-2.500 9.100-2.500 13.600 0M10 12h.01M13.500 14h.01',
+  camera: 'M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 10a3.500 3.500 0 100 7 3.500 3.500 0 000-7z',
+};
+Object.assign(ICONS, {
+  book: 'M5 4.500h11a3 3 0 013 3V20H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11',
+  week: 'M5 6h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1zM4 10.500h16M8.500 3.500V7M15.500 3.500V7',
+  cart: 'M3 4h2.500l2.200 11h10.300L20.500 7.500H6.200M9 19.500h.01M17 19.500h.01',
+  more: 'M4 7h16M4 12h16M4 17h16',
+  star: 'M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z',
+  trash: 'M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500',
+  lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3',
+  save: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
+});
+const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+
+/* ---------- Server ---------- */
+const serverApi = {
+  async call(method, path, body, raw) {
+    let res;
+    try {
+      res = await fetch(path, {
+        method, cache: 'no-store',
+        headers: { 'X-Kochbuch': '1', ...(raw ? {} : { 'Content-Type': 'application/json' }) },
+        body: raw || (method === 'GET' ? undefined : JSON.stringify(body ?? {})),
+      });
+    } catch {
+      throw new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && !locked) { locked = true; render(); }
+    if (!res.ok) throw Object.assign(new Error(data.fehler || `Fehler ${res.status}`), { status: res.status, data });
+    return data;
+  },
+  list() { return this.call('GET', 'api/recipes'); },
+  save(r) { return r.id ? this.call('PUT', `api/recipes/${r.id}`, r) : this.call('POST', 'api/recipes', r); },
+  favorite(id, favorite) { return this.call('PATCH', `api/recipes/${id}`, { favorite }); },
+  remove(id) { return this.call('DELETE', `api/recipes/${id}`); },
+  restore(id) { return this.call('POST', `api/recipes/${id}/restore`); },
+  removeExamples() { return this.call('DELETE', 'api/examples'); },
+  rate(id, stars, text) { return this.call('POST', `api/recipes/${id}/ratings`, { stars, text }); },
+  unrate(id, rating) { return this.call('DELETE', `api/recipes/${id}/ratings/${rating}`); },
+  trash() { return this.call('GET', 'api/trash'); },
+  purge(id) { return this.call('DELETE', id ? `api/trash/${id}` : 'api/trash'); },
+  plan() { return this.call('GET', 'api/plan'); },
+  planAdd(entry) { return this.call('POST', 'api/plan', entry); },
+  planChange(id, entry) { return this.call('PATCH', `api/plan/${id}`, entry); },
+  planRemove(id) { return this.call('DELETE', `api/plan/${id}`); },
+  shopping() { return this.call('GET', 'api/shopping'); },
+  shoppingAdd(items) { return this.call('POST', 'api/shopping', { items }); },
+  shoppingTick(uid, done) { return this.call('PATCH', 'api/shopping', { uid, done }); },
+  shoppingClear() { return this.call('DELETE', 'api/shopping/done'); },
+  shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
+  access() { return this.call('GET', 'api/access'); },
+  unlock(pin) { return this.call('POST', 'api/access', { pin }); },
+  setPin(pin) { return this.call('PUT', 'api/access', { pin }); },
+  backup: 'api/backup',
+  restoreBackup(file) { return this.call('POST', 'api/backup', null, file); },
+  async upload(blob) { return (await this.call('POST', 'api/images', null, blob)).image; },
+  url: name => name.startsWith('beispiele/') ? name : `bilder/${name}`,
+  async canRead() { return (await this.call('GET', 'api/import')).ki; },
+  // Liefert einen Vorschlag, gespeichert wird erst nach dem Prüfen.
+  async read({ images = [], text = '' }, signal) {
+    const names = [];
+    for (const blob of images) names.push(await this.upload(blob));
+    const { job } = await this.call('POST', 'api/import', { images: names, text });
+    for (let misses = 0; ;) {
+      await new Promise(done => setTimeout(done, 1200));
+      if (signal.aborted) return null;
+      let state;
+      try { state = await this.call('GET', `api/import/${job}`); misses = 0; } catch (err) {
+        if (err.status || ++misses > 8) throw err;   // kurze Aussetzer im WLAN überstehen
+        continue;
+      }
+      if (state.state === 'fertig') return state.recipe;
+      if (state.state === 'fehler') throw new Error(state.fehler);
+    }
+  },
+};
+const api = window.KOCHBUCH_API || serverApi;
+
+/* ---------- Zustand ---------- */
+let recipes = [];
+let plan = [];
+let locked = false;                  // Familien-PIN fehlt auf diesem Gerät
+let loadError = '';
+const view = { query: '', filter: 'Alle', scroll: 0 };
+const servings = new Map();          // gewählte Portionen je Rezept
+const ticked = new Map();            // abgehakte Zutaten je Rezept
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* ohne Speicher geht es auch */ } },
+};
+const find = id => recipes.find(r => r.id === id);
+const put = r => { recipes = [r, ...recipes.filter(x => x.id !== r.id)].sort((a, b) => b.created - a.created); };
+
+async function refresh() {
+  try { [recipes, plan] = await Promise.all([api.list(), api.plan()]); loadError = ''; } catch (err) { loadError = err.message; }
+}
+
+/* ---------- Mengen verstehen und umrechnen ---------- */
+const GLYPH = { '½': .5, '¼': .25, '¾': .75, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': .125 };
+const PLURAL = { Zehe: 'Zehen', Dose: 'Dosen', Scheibe: 'Scheiben', Prise: 'Prisen', Tasse: 'Tassen', Stange: 'Stangen',
+  Packung: 'Packungen', Flasche: 'Flaschen', Tüte: 'Tüten', Kugel: 'Kugeln', Knolle: 'Knollen', Zweig: 'Zweige', Blatt: 'Blätter', Glas: 'Gläser' };
+const UNITS = ['kg', 'mg', 'g', 'ml', 'cl', 'dl', 'l', 'Liter', 'Gramm', 'EL', 'TL', 'Pck.', 'Pck', 'Pkg.', 'Päckchen', 'Bund', 'Stück', 'Stk.', 'Stk',
+  'Becher', 'Würfel', 'Handvoll', 'Msp.', 'Msp', 'Messerspitze', 'Tropfen', 'Schuss', 'Spritzer', 'Beutel', 'Riegel', 'cm',
+  ...Object.keys(PLURAL), ...Object.values(PLURAL)].sort((a, b) => b.length - a.length);
+const NUM = '(?:\\d+\\s*[½¼¾⅓⅔⅛]|\\d+\\s+\\d+/\\d+|\\d+/\\d+|\\d+(?:[.,]\\d+)?|[½¼¾⅓⅔⅛])';
+const LINE = new RegExp(`^(ca\\.?\\s*|etwa\\s+)?(${NUM})(?:\\s*(?:-|–|bis)\\s*(${NUM}))?(?:\\s*(${UNITS.map(u => u.replace('.', '\\.')).join('|')})(?=\\s|$))?\\s*(.*)$`, 'i');
+
+function toNumber(s) {
+  s = s.trim();
+  const glyph = s.match(/^(\d*)\s*([½¼¾⅓⅔⅛])$/);
+  if (glyph) return Number(glyph[1] || 0) + GLYPH[glyph[2]];
+  const frac = s.match(/^(?:(\d+)\s+)?(\d+)\/(\d+)$/);
+  if (frac) return Number(frac[3]) ? Number(frac[1] || 0) + frac[2] / frac[3] : NaN;
+  if (/^[1-9]\d{0,2}\.\d{3}$/.test(s)) return Number(s.replace('.', ''));   // 1.500 g
+  return Number(s.replace(',', '.'));
+}
+
+function parseIngredients(text) {
+  return String(text || '').split('\n').map(l => l.trim().replace(/^[-•*]\s+/, '')).filter(Boolean).map(line => {
+    if (line.endsWith(':')) return { head: line.slice(0, -1) };
+    const m = line.match(LINE);
+    if (!m || !m[5] || !Number.isFinite(toNumber(m[2]))) return { name: line };
+    let unit = m[4] || '';
+    unit = UNITS.find(u => u === unit) || UNITS.find(u => u.toLowerCase() === unit.toLowerCase()) || unit;
+    return { about: Boolean(m[1]), a: toNumber(m[2]), b: m[3] ? toNumber(m[3]) : null, unit, name: m[5] };
+  });
+}
+
+function showNumber(n, unit) {
+  if (/^(g|ml|mg|Gramm)$/.test(unit) && n >= 10) n = Math.round(n);
+  const whole = Math.floor(n + 1e-6), rest = n - whole;
+  if (rest < .03 && whole) return String(whole);
+  if (!/^(g|kg|mg|ml|cl|dl|l|Liter|Gramm|cm)$/.test(unit)) {
+    const g = Object.entries(GLYPH).find(([, v]) => Math.abs(rest - v) < .04);
+    if (g) return (whole || '') + g[0];
+  }
+  return n.toLocaleString('de-DE', { maximumFractionDigits: n < 1 ? 2 : unit === 'kg' || unit === 'l' ? 2 : 1, useGrouping: false });
+}
+
+function amount(item, factor) {
+  if (item.a == null) return '';
+  let { unit } = item;
+  const top = (item.b ?? item.a) * factor;
+  const single = Object.keys(PLURAL).find(k => k === unit || PLURAL[k] === unit);
+  if (single) unit = top > 1.01 ? PLURAL[single] : single;
+  const num = showNumber(item.a * factor, unit) + (item.b != null ? `–${showNumber(item.b * factor, unit)}` : '');
+  return `${item.about ? 'ca. ' : ''}${num}${unit ? ` ${unit}` : ''}`;
+}
+
+const stepsOf = r => String(r.steps || '').split('\n').map(s => s.trim().replace(/^(\d+[.)]\s+|[-•*]\s+)/, '')).filter(Boolean);
+const factorOf = r => (servings.get(r.id) || r.servings) / r.servings;
+
+const plain = s => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const FILLER = /^(frisch|gross|klein|reif|weich|fein|gehackt|gerieben|gemahlen|gemischt|sauerlich|trocken|und|oder|zum|fur|nach|etwas|bio|tiefgekuhlt)/;
+function neededFor(step, items) {
+  const wordsIn = plain(step).split(/[^a-z0-9]+/);
+  return items.filter(it => it.name && plain(it.name).split(/[,(]/)[0].split(/[^a-z0-9]+/).some(w => {
+    if (FILLER.test(w)) return false;
+    if (/^ei(er)?$/.test(w)) return wordsIn.some(x => /^ei(er|ern)?$/.test(x));
+    const stem = w.replace(/(en|n|e)$/, '');
+    return stem.length >= 3 && wordsIn.some(x => (x.startsWith(stem) && x.length - stem.length <= 3) || (x.length >= 4 && w.endsWith(x)));
+  }));
+}
+
+const TIME = /(\d+)(?:\s*(?:-|–|bis)\s*\d+)?\s*(Minuten|Minute|Min\.?|Stunden|Stunde|Std\.?|Sekunden|Sekunde)(?![\wäöü])/gi;
+function withTimers(step, label) {
+  let out = '', at = 0;
+  for (const m of step.matchAll(TIME)) {
+    const u = m[2].toLowerCase();
+    const sec = m[1] * (u.startsWith('s') && u.includes('ek') ? 1 : u.startsWith('st') ? 3600 : 60);
+    out += esc(step.slice(at, m.index));
+    out += sec > 0 && sec <= 86400
+      ? `<button class="time" data-timer="${sec}" data-label="${esc(label)}" aria-label="Timer starten: ${esc(m[0])}">${icon('clock')}${esc(m[0])}</button>` : esc(m[0]);
+    at = m.index + m[0].length;
+  }
+  return out + esc(step.slice(at));
+}
+
+const linked = s => esc(s).replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}</a>`);
+const minutes = n => n < 60 ? `${n} Min.` : `${Math.floor(n / 60)} Std.${n % 60 ? ` ${n % 60} Min.` : ''}`;
+
+/* ---------- Bausteine ---------- */
+const COVERS = [['#cfe3a0', '#3c5a14'], ['#ffc629', '#8a1246'], ['#f3b7c6', '#8a1246'], ['#8a1246', '#ffc629']];
+function picture(r, eager) {
+  if (r.image) return `<img src="${esc(api.url(r.image))}" alt="" ${eager ? '' : 'loading="lazy"'}>`;
+  const [bg, fg] = COVERS[[...r.title].reduce((n, c) => n + c.charCodeAt(0), 0) % COVERS.length];
+  return `<div class="blank" style="background:${bg};color:${fg}" aria-hidden="true"><b>${esc([...r.title][0].toUpperCase())}</b></div>`;
+}
+
+function ingredientList(r, items, factor) {
+  const done = ticked.get(r.id) || new Set();
+  return items.map((it, i) => it.head
+    ? `<li><h3>${esc(it.head)}</h3></li>`
+    : `<li><label><input type="checkbox" data-tick="${i}" ${done.has(i) ? 'checked' : ''}><b>${esc(amount(it, factor))}</b><span>${esc(it.name)}</span></label></li>`).join('');
+}
+
+let toastTimer;
+function toast(text, label, action) {
+  const box = $('#toast');
+  box.innerHTML = `<div><span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}</div>`;
+  if (label) $('button', box).onclick = () => { box.innerHTML = ''; action(); };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.innerHTML = ''; }, label ? 9000 : 4000);
+}
+
+// Freier Dialog. setup bekommt den Dialog und eine Funktion zum Schließen mit Ergebnis.
+function sheet(html, setup) {
+  const box = $('#ask');
+  box.innerHTML = html;
+  box.returnValue = '';
+  let result = null;
+  const close = value => { result = value; box.close(); };
+  setup(box, close);
+  $$('[data-close]', box).forEach(b => b.onclick = () => close(null));
+  box.showModal();
+  return new Promise(done => box.addEventListener('close', () => done(result), { once: true }));
+}
+
+function ask(title, text, yes, no = 'Abbrechen', bad = false) {
+  const box = $('#ask');
+  box.innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><form method="dialog"><button class="btn" value="no">${esc(no)}</button><button class="btn ${bad ? 'bad' : 'main'}" value="yes">${esc(yes)}</button></form>`;
+  box.returnValue = '';
+  box.showModal();
+  return new Promise(done => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
+}
+
+const go = hash => { if (location.hash.slice(1) === hash) render(); else location.hash = hash; };
+// Zurück im Verlauf, damit die Zurück-Taste des Handys nicht im Kreis führt.
+// Jeder Eintrag merkt sich in history.state, wie tief er liegt.
+let depth = history.state?.d || 0;
+function track() {
+  if (history.state?.d == null) history.replaceState({ d: ++depth }, ''); else depth = history.state.d;
+}
+const TABS = [['', 'book', 'Rezepte'], ['woche', 'week', 'Woche'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
+const tabs = on => `<nav class="tabs" aria-label="Bereiche">${TABS.map(([h, i, n]) => `<a href="#${h}" ${h === on ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></a>`).join('')}</nav>`;
+const goBack = fallback => { if (depth > 0) history.back(); else replace(fallback); };
+function replace(hash) { history.replaceState({ d: depth }, '', `#${hash}`); render(); }
+
+const scoreOf = r => {
+  const stars = (r.ratings || []).map(x => x.stars).filter(Boolean);
+  return stars.length ? stars.reduce((a, b) => a + b, 0) / stars.length : 0;
+};
+const starred = n => `<span class="stars" role="img" aria-label="${n.toLocaleString('de-DE', { maximumFractionDigits: 1 })} von 5 Sternen">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= Math.round(n) ? 'on' : ''}">${icon('star')}</i>`).join('')}</span>`;
+
+/* ---------- Übersicht ---------- */
+function matches() {
+  const parts = plain(view.query).split(/\s+/).filter(Boolean);
+  return recipes.filter(r => {
+    const total = r.prep + r.cook;
+    if (view.filter === 'Favoriten' && !r.favorite) return false;
+    if (view.filter === 'Lieblinge' && scoreOf(r) < 4) return false;
+    if (view.filter === 'Bis 30 Min.' && !(total && total <= 30)) return false;
+    if (!['Alle', 'Favoriten', 'Lieblinge', 'Bis 30 Min.'].includes(view.filter) && !r.categories.includes(view.filter)) return false;
+    const hay = plain([r.title, r.from, ...r.categories, ...r.tags, r.ingredients, r.intro].join(' '));
+    return parts.every(p => hay.includes(p));
+  });
+}
+
+function home() {
+  const used = new Set(recipes.flatMap(r => r.categories));
+  const filters = ['Alle', 'Favoriten', ...(recipes.some(r => scoreOf(r) >= 4) ? ['Lieblinge'] : []), 'Bis 30 Min.', ...CATEGORIES.filter(c => used.has(c)), ...[...used].filter(c => !CATEGORIES.includes(c))];
+  if (!filters.includes(view.filter)) view.filter = 'Alle';
+  app.innerHTML = `
+    <header class="top"><div>
+      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#pizza" aria-label="Pizzateig-Rechner" title="Pizzateig-Rechner">${icon('pizza')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
+      <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
+    </div></header>
+    <main>
+      <div class="wrap"><nav class="chips" style="padding-inline:var(--gut)" aria-label="Filter">${filters.map(f => `<button class="chip" data-filter="${esc(f)}" aria-pressed="${f === view.filter}">${esc(f)}</button>`).join('')}</nav></div>
+      <div class="list"><div class="wrap" id="results"></div></div>
+    </main>
+    <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>${tabs('')}`;
+  results();
+  $('#q').oninput = e => { view.query = e.target.value; results(); };
+  $('#dice').onclick = () => {
+    const pool = matches();
+    if (pool.length) go(`r-${pool[Math.floor(Math.random() * pool.length)].id}`);
+    else toast('Hier ist gerade kein Rezept zum Würfeln.');
+  };
+  $$('[data-filter]').forEach(b => b.onclick = () => {
+    view.filter = b.dataset.filter;
+    $$('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    results();
+  });
+}
+
+function results() {
+  const found = matches();
+  const examples = recipes.some(r => r.example);
+  const box = $('#results');
+  let html = api.note ? `<div class="error">${esc(api.note)}</div>` : '';
+  html += loadError ? `<div class="error"><p>${esc(loadError)}</p><button class="link" id="retry">Erneut versuchen</button></div>` : '';
+  if (found.length) {
+    html += `<div class="note"><span>${found.length === 1 ? '1 Rezept' : `${found.length} Rezepte`}</span>${examples ? '<button class="link" id="noex">Beispiele entfernen</button>' : ''}</div>
+      <div class="grid">${found.map((r, i) => {
+        const time = r.prep + r.cook;
+        const score = scoreOf(r);
+        const sub = [score ? `★ ${score.toLocaleString('de-DE', { maximumFractionDigits: 1 })}` : '', time ? minutes(time) : '', r.from ? `von ${r.from}` : r.categories[0]].filter(Boolean).join(', ');
+        return `<a class="card" href="#r-${r.id}"><div class="pic">${picture(r, i < 4)}${r.example ? '<span class="badge">Beispiel</span>' : ''}${r.favorite ? `<span class="heart"><span class="vh">Favorit</span>${icon('heart')}</span>` : ''}</div><h2>${esc(r.title)}</h2><p>${esc(sub)}</p></a>`;
+      }).join('')}</div>`;
+  } else if (recipes.length) {
+    html += `<div class="empty"><h2>Nichts gefunden</h2><p>Versuche ein anderes Wort oder einen anderen Filter. Die Suche schaut auch in die Zutaten.</p><button class="btn" id="reset">Alle Rezepte zeigen</button></div>`;
+  } else if (!loadError) {
+    html += `<div class="empty"><h2>Noch ist alles leer</h2><p>Fang mit dem Gericht an, das bei euch am häufigsten gewünscht wird.</p><a class="btn main" href="#plus">Erstes Rezept anlegen</a></div>`;
+  }
+  box.innerHTML = html;
+  if ($('#retry')) $('#retry').onclick = async () => { await refresh(); render(); };
+  if ($('#reset')) $('#reset').onclick = () => { view.query = ''; view.filter = 'Alle'; home(); };
+  if ($('#noex')) $('#noex').onclick = async () => {
+    if (!await ask('Beispiele entfernen?', 'Alle Rezepte mit dem Schild „Beispiel“ verschwinden. Eure eigenen Rezepte bleiben.', 'Entfernen')) return;
+    try { await api.removeExamples(); await refresh(); render(); } catch (err) { toast(err.message); }
+  };
+}
+
+/* ---------- Rezept ---------- */
+function detail(r) {
+  const items = parseIngredients(r.ingredients);
+  const steps = stepsOf(r);
+  const facts = [['Vorbereiten', r.prep && minutes(r.prep)], ['Kochen oder Backen', r.cook && minutes(r.cook)], ['Aufwand', r.difficulty], ['Rezept von', r.from]].filter(f => f[1]);
+  const tags = [...r.categories, ...r.tags];
+  app.innerHTML = `<article>
+    <div class="hero">${picture(r, true)}
+      <div class="over"><button class="round" id="back" aria-label="Zurück">${icon('back')}</button><i class="gap"></i>
+        <button class="round ${r.favorite ? 'on' : ''}" id="fav" aria-pressed="${r.favorite}" aria-label="Favorit">${icon('heart')}</button>
+        <a class="round" href="#edit-${r.id}" aria-label="Bearbeiten">${icon('pen')}</a></div></div>
+    <div class="rec"><div class="wrap">
+      <h1>${esc(r.title)}</h1>
+      ${r.intro ? `<p class="intro">${esc(r.intro)}</p>` : ''}
+      ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+      <p class="tags">${esc([r.example ? 'Beispielrezept' : '', ...tags].filter(Boolean).join(', '))}</p>
+      <div class="cols">
+        ${items.length ? `<section><h2>Zutaten</h2>
+          <div class="serv"><button id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button id="more" aria-label="Mehr">${icon('plus')}</button></div>
+          <ul class="ing" id="ing"></ul><a class="btn wide" href="#kauf-${r.id}">${icon('cart')}Auf die Einkaufsliste</a></section>` : ''}
+        <section>${steps.length ? `<h2>Zubereitung</h2><ol class="steps">${steps.map((s, i) => `<li><div>${withTimers(s, `${r.title}, Schritt ${i + 1}`)}</div></li>`).join('')}</ol>` : ''}
+          ${r.notes ? `<div class="tip"><h2>Notizen</h2>${linked(r.notes)}</div>` : ''}
+          <div class="rated"><h2>Wie war’s?</h2>${scoreOf(r) ? `<p class="score">${starred(scoreOf(r))}<b>${scoreOf(r).toLocaleString('de-DE', { maximumFractionDigits: 1 })}</b></p>` : ''}
+            ${(r.ratings || []).map(x => `<div class="rating"><div>${x.stars ? starred(x.stars) : ''}<time>${new Date(x.created).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}</time>${x.text ? `<p>${esc(x.text)}</p>` : ''}</div><button class="link" data-unrate="${x.id}" aria-label="Bewertung löschen">${icon('trash')}</button></div>`).join('')}
+            <button class="btn" id="rate">${icon('star')}Bewerten</button></div>
+          <div class="acts"><button class="btn" id="toplan">${icon('week')}Einplanen</button><a class="btn" href="#edit-${r.id}">${icon('pen')}Bearbeiten</a><button class="btn bad" id="del">Löschen</button></div></section>
+      </div></div></div>
+    ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">Kochen starten</a>` : ''}</article>`;
+
+  const paint = () => {
+    if (!$('#ing')) return;
+    const n = servings.get(r.id) || r.servings;
+    $('#count').textContent = `${n} ${r.unit}`;
+    $('#less').disabled = n <= 1;
+    $('#ing').innerHTML = ingredientList(r, items, n / r.servings);
+  };
+  const step = d => { servings.set(r.id, Math.min(200, Math.max(1, (servings.get(r.id) || r.servings) + d))); paint(); };
+  paint();
+  if ($('#less')) { $('#less').onclick = () => step(-1); $('#more').onclick = () => step(1); }
+  $('#back').onclick = () => goBack('');
+  $('#rate').onclick = () => rate(r);
+  $('#toplan').onclick = () => schedule(r);
+  $$('[data-unrate]').forEach(b => b.onclick = async () => {
+    if (!await ask('Bewertung löschen?', 'Sie verschwindet für alle.', 'Löschen', 'Behalten', true)) return;
+    try { put(await api.unrate(r.id, b.dataset.unrate)); repaint(); } catch (err) { toast(err.message); }
+  });
+  $('#fav').onclick = async () => {
+    try { put(await api.favorite(r.id, !r.favorite)); repaint(); } catch (err) { toast(err.message); }
+  };
+  $('#del').onclick = async () => {
+    if (!await ask('Rezept löschen?', `„${r.title}“ verschwindet für alle und liegt noch 30 Tage im Papierkorb.`, 'Löschen', 'Behalten', true)) return;
+    try {
+      await api.remove(r.id);
+      recipes = recipes.filter(x => x.id !== r.id);
+      goBack('');
+      toast('Rezept gelöscht', 'Rückgängig', async () => {
+        try { put(await api.restore(r.id)); render(); } catch (err) { toast(err.message); }
+      });
+    } catch (err) { toast(err.message); }
+  };
+}
+
+function repaint() { const y = scrollY; render(); scrollTo(0, y); }
+
+async function rate(r) {
+  const done = await sheet(`<h2>Wie war’s?</h2><form id="rform"><fieldset class="pick"><legend class="vh">Sterne</legend>${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="stars" value="${n}"><span class="vh">${n} ${n === 1 ? 'Stern' : 'Sterne'}</span>${icon('star')}</label>`).join('')}</fieldset>
+    <label class="f" for="f-rate"><span>Notiz</span><textarea id="f-rate" rows="3" maxlength="1000" placeholder="Zum Beispiel: beim nächsten Mal weniger Salz"></textarea></label>
+    <div class="row"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Speichern</button></div></form>`, (box, close) => {
+    const paint = () => { const n = Number($(':checked', box)?.value || 0); $$('.pick label', box).forEach((l, i) => l.classList.toggle('on', i < n)); };
+    $('.pick', box).onchange = paint;
+    $('form', box).onsubmit = async e => {
+      e.preventDefault();
+      const stars = Number($(':checked', box)?.value || 0), text = $('#f-rate').value.trim();
+      if (!stars && !text) { $('.pick input', box).focus(); return; }
+      try { put(await api.rate(r.id, stars, text)); close(true); } catch (err) { toast(err.message); }
+    };
+  });
+  if (done) { if (location.hash === `#r-${r.id}`) repaint(); toast('Danke, ist notiert'); }
+}
+
+/* ---------- Wochenplan ---------- */
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayOf = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const plus = (s, n) => { const d = dayOf(s); d.setDate(d.getDate() + n); return iso(d); };
+const today = () => iso(new Date());
+const monday = s => plus(s, -((dayOf(s).getDay() + 6) % 7));
+const dayName = (s, long) => s === today() ? 'Heute' : s === plus(today(), 1) ? 'Morgen' : dayOf(s).toLocaleDateString('de-DE', long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'long' });
+const dayChips = on => `<div class="chips wrapd">${[...new Set([...Array.from({ length: 8 }, (_, i) => plus(today(), i)), on])].sort().map(d => `<button type="button" class="chip" data-day="${d}" aria-pressed="${d === on}">${d === today() || d === plus(today(), 1) ? dayName(d) : dayOf(d).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' })}</button>`).join('')}</div>`;
+const stepper = `<div class="serv"><button type="button" id="p-less" aria-label="Weniger">${icon('minus')}</button><output id="p-count"></output><button type="button" id="p-more" aria-label="Mehr">${icon('plus')}</button></div>`;
+
+function planForm(box, start, unit) {
+  const now = { ...start };
+  const paint = () => {
+    $$('[data-day]', box).forEach(b => b.setAttribute('aria-pressed', b.dataset.day === now.day));
+    if ($('#p-count')) { $('#p-count').textContent = `${now.servings} ${unit}`; $('#p-less').disabled = now.servings <= 1; }
+  };
+  $$('[data-day]', box).forEach(b => b.onclick = () => { now.day = b.dataset.day; paint(); });
+  if ($('#p-less')) { $('#p-less').onclick = () => { now.servings--; paint(); }; $('#p-more').onclick = () => { now.servings = Math.min(200, now.servings + 1); paint(); }; }
+  paint();
+  return now;
+}
+async function changePlan(action, message) {
+  try { await action(); plan = await api.plan(); if (/^#woche/.test(location.hash)) repaint(); if (message) toast(message); return true; } catch (err) { toast(err.message); return false; }
+}
+
+async function schedule(r) {
+  const picked = await sheet(`<h2>Wann gibt es das?</h2>${dayChips(today())}${stepper}<div class="row"><button class="btn" data-close>Abbrechen</button><button class="btn main" id="ok">Einplanen</button></div>`, (box, close) => {
+    const now = planForm(box, { day: today(), servings: servings.get(r.id) || r.servings }, r.unit);
+    $('#ok').onclick = () => close(now);
+  });
+  if (picked && await changePlan(() => api.planAdd({ ...picked, recipe: r.id }))) toast(`Eingeplant: ${dayName(picked.day)}`, 'Zur Woche', () => go(monday(picked.day) === monday(today()) ? 'woche' : `woche-${monday(picked.day)}`));
+}
+
+async function planDay(day) {
+  const picked = await sheet(`<h2>${esc(dayName(day, true))}</h2><label class="f" for="f-dish"><span class="vh">Gericht suchen</span><input id="f-dish" type="search" autocomplete="off" placeholder="Rezept suchen oder etwas eintragen"></label><div class="choose" id="choose"></div><div class="row"><button class="btn" data-close>Abbrechen</button></div>`, (box, close) => {
+    const paint = () => {
+      const q = $('#f-dish').value.trim(), parts = plain(q).split(/\s+/).filter(Boolean);
+      const hits = recipes.filter(r => parts.every(p => plain([r.title, ...r.categories, ...r.tags].join(' ')).includes(p)));
+      $('#choose').innerHTML = `${q ? `<button data-free><span class="mini">${icon('pen')}</span><b>„${esc(q)}“ eintragen</b></button>` : ''}${hits.map(r => `<button data-id="${r.id}"><span class="mini">${picture(r)}</span><b>${esc(r.title)}</b></button>`).join('')}`;
+      $$('[data-id]', box).forEach(b => b.onclick = () => { const r = find(b.dataset.id); close({ recipe: r.id, servings: servings.get(r.id) || r.servings }); });
+      if ($('[data-free]', box)) $('[data-free]', box).onclick = () => close({ title: q });
+    };
+    $('#f-dish').oninput = paint;
+    paint();
+  });
+  if (picked) await changePlan(() => api.planAdd({ ...picked, day }));
+}
+
+async function planItem(p) {
+  const r = find(p.recipe);
+  const done = await sheet(`<h2>${esc(r?.title || p.title)}</h2>${r ? `<a class="btn main wide" id="open" href="#r-${r.id}">Rezept öffnen</a>` : ''}<fieldset><legend>Tag</legend>${dayChips(p.day)}</fieldset>${r ? `<fieldset><legend>Menge</legend>${stepper}</fieldset>` : ''}
+    <div class="row"><button class="btn bad" id="gone">Entfernen</button><button class="btn" id="ok">Fertig</button></div>`, (box, close) => {
+    const now = planForm(box, { day: p.day, servings: p.servings }, r?.unit);
+    $('#ok').onclick = () => close(now);
+    $('#gone').onclick = () => close('weg');
+    if (r) $('#open').onclick = () => { servings.set(r.id, now.servings); close(now); };
+  });
+  if (done === 'weg') await changePlan(() => api.planRemove(p.id), 'Aus dem Plan entfernt');
+  else if (done && (done.day !== p.day || done.servings !== p.servings)) await changePlan(() => api.planChange(p.id, done));
+}
+
+function week(start) {
+  const first = monday(start), days = Array.from({ length: 7 }, (_, i) => plus(first, i)), now = monday(today());
+  const label = d => dayOf(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' });
+  const link = d => d === now ? 'woche' : `woche-${d}`;
+  const open = plan.filter(p => days.includes(p.day) && p.day >= today() && find(p.recipe));
+  app.innerHTML = `
+    <header class="top slim"><div><div class="bar"><h1>Wochenplan</h1></div>
+      <div class="flip"><button class="round" id="before" aria-label="Vorige Woche">${icon('back')}</button><p><b>${first === now ? 'Diese Woche' : first === plus(now, 7) ? 'Nächste Woche' : 'Woche'}</b><span>${label(first)} bis ${label(days[6])}</span></p><button class="round next" id="after" aria-label="Nächste Woche">${icon('back')}</button></div></div></header>
+    <main class="page"><ul class="days">${days.map(d => `<li class="${d === today() ? 'now' : d < today() ? 'past' : ''}"><div class="dayhead"><h2>${esc(dayName(d))}</h2><span>${label(d)}</span><button class="round" data-add="${d}" aria-label="Gericht für ${esc(dayName(d, true))} eintragen">${icon('plus')}</button></div>
+      ${plan.filter(p => p.day === d).map(p => { const r = find(p.recipe); return `<button class="meal" data-meal="${p.id}">${r ? `<span class="mini">${picture(r)}</span>` : `<span class="mini">${icon('pen')}</span>`}<span><b>${esc(r?.title || p.title)}</b>${r ? `<small>${p.servings} ${esc(r.unit)}</small>` : ''}</span></button>`; }).join('')}</li>`).join('')}</ul>
+      ${open.length ? `<a class="btn main wide" href="#kauf-${first}">${icon('cart')}Einkaufsliste daraus machen</a>` : '<p class="hint">Trage Gerichte ein, dann wird daraus mit einem Tipp eine gemeinsame Einkaufsliste.</p>'}
+    </main>${tabs('woche')}`;
+  $('#before').onclick = () => replace(link(plus(first, -7)));
+  $('#after').onclick = () => replace(link(plus(first, 7)));
+  $$('[data-add]').forEach(b => b.onclick = () => planDay(b.dataset.add));
+  $$('[data-meal]').forEach(b => b.onclick = () => planItem(plan.find(p => p.id === b.dataset.meal)));
+}
+
+/* ---------- Einkaufen ---------- */
+const METRIC = { kg: ['g', 1000], Gramm: ['g', 1], l: ['ml', 1000], Liter: ['ml', 1000], dl: ['ml', 100], cl: ['ml', 10], 'Stk.': ['Stück', 1], Stk: ['Stück', 1], Pck: ['Pck.', 1], 'Pkg.': ['Pck.', 1], Päckchen: ['Pck.', 1], Packung: ['Pck.', 1], Packungen: ['Pck.', 1], Msp: ['Msp.', 1], Messerspitze: ['Msp.', 1] };
+const AT_HOME = /^(etwas |kaltes |lauwarmes |warmes |heisses |kochendes )?(salz|pfeffer|wasser)\b/;
+const LOOKS = /^((weich|kalt|reif|lauwarm|zimmerwarm|gross|klein|mittelgross)(e|er|es|en)? )+/;   // beim Einkaufen egal
+const sameWord = w => /^ei(er)?$/.test(w) ? 'ei' : w.length > 3 ? w.replace(/(en|n|e)$/, '') : w;
+
+// Fasst gleiche Zutaten aus mehreren Rezepten zusammen: 200 g Mehl und 1 kg Mehl werden 1,2 kg Mehl.
+function shoppingItems(entries) {
+  const all = new Map();
+  for (const { r, factor } of entries) for (const it of parseIngredients(r.ingredients)) {
+    if (it.head) continue;
+    const name = it.name.split(/,\s/)[0].replace(/\s*\([^)]*\)?$/, '').trim() || it.name, key = plain(name).replace(LOOKS, '').split(/[^a-z0-9]+/).filter(Boolean).map(sameWord).join(' ') || name;
+    if (!all.has(key)) all.set(key, { name: name[0].toUpperCase() + name.slice(1), parts: new Map(), from: new Set(), home: AT_HOME.test(plain(name)) });
+    const item = all.get(key);
+    if (name.length < item.name.length) item.name = name[0].toUpperCase() + name.slice(1);
+    item.from.add(r.title);
+    if (it.a == null) continue;
+    let { unit } = it, n = Math.max(it.a, it.b ?? 0) * factor;
+    if (METRIC[unit]) { n *= METRIC[unit][1]; unit = METRIC[unit][0]; }
+    unit = Object.keys(PLURAL).find(k => PLURAL[k] === unit) || unit;
+    item.parts.set(unit, (item.parts.get(unit) || 0) + n);
+  }
+  return [...all.values()].map(item => {
+    const parts = [...item.parts].map(([unit, n]) => {
+      if (unit !== 'g' && unit !== 'ml') n = Math.ceil(n * (unit ? 2 : 1) - .01) / (unit ? 2 : 1);   // halbe Eier kann man nicht kaufen
+      const big = { g: 'kg', ml: 'l' }[unit];
+      return amount(big && n >= 1000 ? { a: n / 1000, unit: big } : { a: n, unit }, 1);
+    });
+    return { ...item, amount: parts.join(' + '), text: item.name + (parts.length ? ` (${parts.join(' + ')})` : '') };
+  });
+}
+
+function choose(entries, title, back) {
+  const items = shoppingItems(entries), many = entries.length > 1;
+  app.innerHTML = `
+    <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Auf die Einkaufsliste</h1></div></header>
+    <main class="edit"><p class="lead">${esc(title)}</p><p class="hint">Tippe an, was ihr noch zu Hause habt.</p>
+      <ul class="buy">${items.map((it, i) => `<li><label><input type="checkbox" data-buy="${i}" ${it.home ? '' : 'checked'}><span class="tickbox"></span><span><b>${esc(it.name)}</b>${it.amount ? ` ${esc(it.amount)}` : ''}${many ? `<small>${esc([...it.from].join(', '))}</small>` : ''}</span></label></li>`).join('')}</ul>
+      <div class="stick"><button class="btn main wide" id="put"></button></div></main>`;
+  const chosen = () => $$('[data-buy]:checked').map(b => b);
+  const paint = () => { const n = chosen().length; $('#put').disabled = !n; $('#put').textContent = n ? `${n} ${n === 1 ? 'Zutat' : 'Zutaten'} hinzufügen` : 'Nichts ausgewählt'; };
+  $('.buy').onchange = paint;
+  paint();
+  $('#cancel').onclick = () => goBack(back);
+  $('#put').onclick = async () => {
+    const boxes = chosen();
+    $('#put').disabled = true; $('#put').textContent = 'Wird übertragen …';
+    try {
+      await api.shoppingAdd(boxes.map(b => items[b.dataset.buy].text));
+      goBack(back);
+      toast(`${boxes.length} ${boxes.length === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste`, 'Ansehen', () => go('einkauf'));
+    } catch (err) {
+      // Was schon angekommen ist, soll beim zweiten Versuch nicht doppelt auf die Liste.
+      boxes.slice(0, err.data?.added || 0).forEach(b => { b.checked = false; });
+      if ($('#put')) paint();
+      if (err.status === 409) toast(err.message, 'Auswählen', () => go('einkauf')); else toast(err.message);
+    }
+  };
+}
+
+let shopping = null;
+async function shop() {
+  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>${tabs('einkauf')}`;
+  if (shopping) paintShop();
+  await loadShop();
+}
+async function loadShop() {
+  try { const next = await api.shopping(); const same = JSON.stringify(next) === JSON.stringify(shopping); shopping = next; if ($('#shop') && !(same && $('#shop').children.length)) paintShop(); } catch (err) {
+    if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = null; }
+  }
+}
+function paintShop() {
+  const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
+  const row = i => `<li><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span>${esc(i.text)}</span></label></li>`;
+  $('#shop').innerHTML = `
+    ${s.lists.length > 1 ? `<label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
+    ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
+    ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="200" placeholder="Etwas hinzufügen"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
+      ${open.length ? `<ul class="buy live">${open.map(row).join('')}</ul>` : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
+      ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}` : ''}`;
+  if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
+  const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
+  if ($('#f-list')) $('#f-list').onchange = e => { if (e.target.value) act(() => api.shoppingList(e.target.value)); };
+  if ($('#additem')) $('#additem').onsubmit = e => { e.preventDefault(); const text = $('#f-item').value.trim(); if (!text) return; $('#f-item').value = ''; act(() => api.shoppingAdd([text])); };
+  $$('[data-uid]').forEach(b => b.onchange = () => {
+    const item = shopping.items.find(i => i.uid === b.dataset.uid);
+    if (item) item.done = b.checked;
+    act(() => api.shoppingTick(b.dataset.uid, b.checked)); paintShop();
+  });
+  if ($('#clear')) $('#clear').onclick = () => act(() => api.shoppingClear());
+}
+// Im Laden sehen alle Handys denselben Stand.
+setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState === 'visible' && !locked) loadShop(); }, 15000);
+
+/* ---------- Mehr, Papierkorb, Familien-PIN ---------- */
+async function more() {
+  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
+      <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
+      <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
+      <div id="house"></div></main>${tabs('mehr')}`;
+  if (!api.access) return;
+  let a;
+  try { a = await api.access(); } catch (err) { toast(err.message); return; }
+  if (!$('#house')) return;
+  $('#house').innerHTML = `
+    <section class="tip plainbox"><h2>Familien-PIN</h2><p>${a.pin ? 'Eingeschaltet. Jedes Gerät fragt auf der Website einmal nach der PIN.' : 'Ausgeschaltet. Jeder in eurem WLAN kann auf der Website Rezepte ansehen, ändern und löschen.'}</p>
+      ${a.inside ? `<div class="acts"><button class="btn main" id="pin">${a.pin ? 'PIN ändern' : 'PIN festlegen'}</button>${a.pin ? '<button class="btn bad" id="nopin">Ausschalten</button>' : ''}</div>` : '<p class="hint">Ändern kannst du das in Home Assistant, wenn du das Kochbuch über die Seitenleiste öffnest.</p>'}</section>
+    <section class="tip plainbox"><h2>Sicherung</h2><p>Eine Datei mit allen Rezepten, Fotos, Bewertungen und dem Wochenplan. Damit kann das Kochbuch auch umziehen.</p>
+      <div class="acts"><a class="btn" href="${api.backup}" download>${icon('save')}Herunterladen</a><label class="btn filebtn">Einspielen<input type="file" id="f-backup" accept=".zip,application/zip" aria-label="Sicherung einspielen"></label></div></section>
+    <p class="hint">Version ${esc(a.version)}</p>`;
+  if ($('#pin')) $('#pin').onclick = async () => {
+    const pin = await sheet(`<h2>Familien-PIN</h2><p>4 bis 8 Ziffern. Alle Geräte müssen sie auf der Website einmal neu eingeben.</p><form id="pform"><label class="f" for="f-pin"><span>Neue PIN</span><input id="f-pin" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,8}" maxlength="8" required></label><div class="row"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Speichern</button></div></form>`, (box, close) => {
+      $('form', box).onsubmit = e => { e.preventDefault(); close($('#f-pin').value); };
+    });
+    if (pin) try { await api.setPin(pin); more(); toast('PIN gespeichert'); } catch (err) { toast(err.message); }
+  };
+  if ($('#nopin')) $('#nopin').onclick = async () => {
+    if (!await ask('PIN ausschalten?', 'Danach kommt wieder jeder in eurem WLAN ohne PIN ins Kochbuch.', 'Ausschalten', 'Behalten', true)) return;
+    try { await api.setPin(''); more(); } catch (err) { toast(err.message); }
+  };
+  $('#f-backup').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file || !await ask('Sicherung einspielen?', 'Fehlende Rezepte kommen dazu. Was schon da ist, bleibt unverändert.', 'Einspielen')) { e.target.value = ''; return; }
+    toast('Sicherung wird eingespielt …');
+    try { const { added } = await api.restoreBackup(file); await refresh(); toast(added === 1 ? '1 Rezept ist dazugekommen' : `${added} Rezepte sind dazugekommen`); } catch (err) { toast(err.message); }
+    if ($('#f-backup')) $('#f-backup').value = '';
+  };
+}
+
+async function bin() {
+  app.innerHTML = `<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Papierkorb</h1></div></header><main class="edit" id="bin"></main>`;
+  $('#cancel').onclick = () => goBack('mehr');
+  let gone;
+  try { gone = await api.trash(); } catch (err) { toast(err.message); return; }
+  if (!$('#bin')) return;
+  const left = r => Math.max(1, Math.ceil((r.deleted + 30 * 86400_000 - Date.now()) / 86400_000));
+  $('#bin').innerHTML = gone.length ? `<p class="hint" style="margin-top:20px">Nach 30 Tagen werden die Rezepte endgültig gelöscht.</p>${gone.map(r => `<div class="gone"><span class="mini">${picture(r)}</span><span><b>${esc(r.title)}</b><small>noch ${left(r)} ${left(r) === 1 ? 'Tag' : 'Tage'}</small></span><button class="btn" data-back="${r.id}">Zurückholen</button><button class="link" data-purge="${r.id}" aria-label="${esc(r.title)} endgültig löschen">${icon('trash')}</button></div>`).join('')}<button class="btn bad wide" id="empty">Papierkorb leeren</button>`
+    : '<div class="empty"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Rezepte kannst du hier 30 Tage lang zurückholen.</p></div>';
+  const act = async (f, text) => { try { await f(); if (text) toast(text); } catch (err) { toast(err.message); } bin(); };
+  $$('[data-back]').forEach(b => b.onclick = () => act(async () => put(await api.restore(b.dataset.back)), 'Wieder im Kochbuch'));
+  $$('[data-purge]').forEach(b => b.onclick = async () => { if (await ask('Endgültig löschen?', 'Das lässt sich nicht rückgängig machen.', 'Löschen', 'Behalten', true)) act(() => api.purge(b.dataset.purge)); });
+  if ($('#empty')) $('#empty').onclick = async () => { if (await ask('Papierkorb leeren?', 'Alle Rezepte darin werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.', 'Leeren', 'Behalten', true)) act(() => api.purge()); };
+}
+
+function lockScreen() {
+  stayAwake(false);
+  app.innerHTML = `<main class="lock"><form id="unlock">${icon('lock')}<h1>Kochbuch</h1><label class="f" for="f-pin"><span>Familien-PIN</span><input id="f-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required></label><p id="wrong" role="alert"></p><button class="btn main wide">Öffnen</button><p class="hint">PIN vergessen? In Home Assistant kannst du sie über die Seitenleiste unter „Mehr“ neu festlegen.</p></form></main>`;
+  $('#unlock').onsubmit = async e => {
+    e.preventDefault();
+    try { await api.unlock($('#f-pin').value); locked = false; await refresh(); render(); } catch (err) { $('#wrong').textContent = err.message; $('#f-pin').select(); }
+  };
+}
+
+app.addEventListener('change', e => {
+  const i = e.target.dataset?.tick, m = location.hash.match(/^#(?:r|koch)-(\w+)$/);
+  if (i == null || !m) return;
+  if (!ticked.has(m[1])) ticked.set(m[1], new Set());
+  ticked.get(m[1])[e.target.checked ? 'add' : 'delete'](Number(i));
+});
+
+/* ---------- Kochansicht ---------- */
+let wake = null;
+async function stayAwake(on) {
+  try {
+    if (on && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (!on && wake) await wake.release();
+  } catch { /* nur über HTTPS erlaubt */ }
+}
+
+function cook(r) {
+  const items = parseIngredients(r.ingredients), factor = factorOf(r), steps = stepsOf(r);
+  const pages = steps.length + (items.length ? 1 : 0), off = items.length ? 1 : 0;
+  app.innerHTML = `<div class="cook">
+    <header><button class="round" id="quit" aria-label="Kochansicht schließen">${icon('x')}</button><p>${esc(r.title)}</p><span style="width:46px"></span></header>
+    <div class="prog" aria-hidden="true">${'<i></i>'.repeat(pages)}</div>
+    <div class="slides" tabindex="0" aria-label="Schritte">
+      ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul></div></section>` : ''}
+      ${steps.map((s, i) => {
+        const need = neededFor(s, items);
+        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say">${withTimers(s, `Schritt ${i + 1}`)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
+      }).join('')}
+    </div>
+    <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`;
+  const box = $('.slides'), bars = $$('.prog i');
+  let at = Math.min(cook.at?.id === r.id ? cook.at.n : 0, pages - 1);
+  const paint = () => {
+    bars.forEach((b, i) => b.classList.toggle('on', i <= at));
+    $('#prev').disabled = at === 0;
+    $('#next').textContent = at === pages - 1 ? 'Fertig' : at === 0 && off ? 'Los geht’s' : 'Weiter';
+    cook.at = { id: r.id, n: at };
+  };
+  const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
+  let settle;
+  box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
+  const leave = () => goBack(`r-${r.id}`);
+  $('#quit').onclick = leave;
+  $('#prev').onclick = () => to(at - 1);
+  $('#next').onclick = () => { if (at === pages - 1) { cook.at = null; leave(); toast('Guten Appetit!', 'Bewerten', () => rate(find(r.id) || r)); } else to(at + 1); };
+  box.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); to(at + d); } };
+  to(at, false);
+  box.focus({ preventScroll: true });
+  stayAwake(true);
+}
+
+/* ---------- Timer ---------- */
+let timers = store.get('kochbuch-timer') || [];
+let audio;
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-timer]');
+  if (!b) return;
+  // Der Ton muss beim Antippen freigeschaltet werden, sonst bleibt er auf dem Handy stumm.
+  try { audio ||= new AudioContext(); audio.resume(); } catch { /* dann ohne Ton */ }
+  timers.push({ id: Date.now(), end: Date.now() + b.dataset.timer * 1000, label: b.dataset.label });
+  tick();
+});
+function beep() {
+  navigator.vibrate?.([300, 150, 300]);
+  if (!audio) return;
+  for (const t of [0, .25, .5]) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; o.connect(g).connect(audio.destination);
+    g.gain.setValueAtTime(.35, audio.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + t + .2);
+    o.start(audio.currentTime + t); o.stop(audio.currentTime + t + .22);
+  }
+}
+function tick() {
+  timers = timers.filter(t => t.end > Date.now() - 3600_000);
+  store.set('kochbuch-timer', timers.length ? timers : null);
+  const box = $('#timers');
+  const shown = $$('.timer', box).map(n => Number(n.dataset.id));
+  if (shown.join() !== timers.map(t => t.id).join()) {
+    box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}"><b></b><span>${esc(t.label)}</span><button>Beenden</button></div>`).join('');
+    $$('.timer', box).forEach((n, i) => { const { id } = timers[i]; $('button', n).onclick = () => { timers = timers.filter(t => t.id !== id); tick(); }; });
+  }
+  let ringing = false;
+  timers.forEach((t, i) => {
+    const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000)), node = box.children[i];
+    const h = Math.floor(left / 3600), m = Math.floor(left / 60) % 60, s = String(left % 60).padStart(2, '0');
+    $('b', node).textContent = left ? (h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`) : 'Fertig';
+    node.classList.toggle('done', !left);
+    if (!left && Date.now() - t.end < 60_000) ringing = true;
+  });
+  if (ringing && Date.now() - (tick.last || 0) > 1900) { tick.last = Date.now(); beep(); }
+}
+setInterval(tick, 500);
+
+/* ---------- Hinzufügen: Foto, Link, Text ---------- */
+let running = null;
+function add() {
+  running?.abort();
+  app.innerHTML = `
+    <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Rezept hinzufügen</h1></div></header>
+    <main class="edit" id="ways">
+      <label class="photo snap">${icon('camera')}<b>Foto auswerten</b><small>Ein fertiges Gericht, eine Kochbuchseite, Omas Zettel oder ein Screenshot. Bis zu 4 Bilder für ein Rezept.</small><input type="file" id="f-snap" accept="image/*" multiple aria-label="Fotos auswerten"></label>
+      <div class="error" id="noai" hidden><p><b>Fotos und freier Text brauchen einen KI-Dienst.</b> Richte ihn in Home Assistant unter Einstellungen &gt; Geräte &amp; Dienste ein, zum Beispiel Google Gemini oder OpenAI. Links von vielen Rezeptseiten gehen auch ohne.</p></div>
+      <form id="paste"><label class="f" for="f-paste"><span>Link oder Rezepttext</span><textarea id="f-paste" rows="3" placeholder="https://… oder kopierter Text"></textarea></label><button class="btn main wide">Übernehmen</button></form>
+      <button class="btn wide" id="typed">${icon('pen')}Selbst eintippen</button>
+      <a class="btn wide" href="#pizza">${icon('pizza')}Pizzateig berechnen</a>
+    </main>`;
+  $('#cancel').onclick = () => goBack('');
+  $('#typed').onclick = () => replace('neu');
+  api.canRead().then(ok => { if ($('#noai')) $('#noai').hidden = ok; }).catch(() => {});
+  $('#f-snap').onchange = e => {
+    const files = [...e.target.files];
+    if (files.length > 4) toast('Ich nehme die ersten 4 Bilder.');
+    if (files.length) work(files.slice(0, 4), '');
+  };
+  $('#paste').onsubmit = e => {
+    e.preventDefault();
+    const text = $('#f-paste').value.trim();
+    if (text) work([], text); else { toast('Füge zuerst einen Link oder Text ein.'); $('#f-paste').focus(); }
+  };
+}
+
+async function mayReplaceDraft() {
+  const old = store.get('kochbuch-entwurf-neu');
+  return !(old && (old.title || old.ingredients || old.steps))
+    || ask('Angefangenes Rezept ersetzen?', `Du hast noch einen Entwurf${old.title ? ` „${old.title}“` : ''}, der nicht gespeichert ist.`, 'Ersetzen');
+}
+
+async function work(files, text) {
+  const control = running = new AbortController();
+  if (!await mayReplaceDraft()) { add(); return; }
+  const shown = files.length ? URL.createObjectURL(files[0]) : '';
+  $('#ways').innerHTML = `<div class="wait" role="status">${shown ? `<div class="scan"><img src="${shown}" alt=""></div>` : ''}<h2>${files.length ? 'Ich schaue mir das Foto an' : 'Ich lese das Rezept'}</h2><p>Das dauert meist unter einer Minute. Lass das Kochbuch so lange offen.</p><button class="btn" id="stop">Abbrechen</button></div>`;
+  $('#stop').onclick = () => { control.abort(); add(); if (text) $('#f-paste').value = text; };
+  try {
+    const images = [];
+    for (const file of files) images.push(await shrink(file));
+    const recipe = await api.read({ images, text }, control.signal);
+    if (control.signal.aborted || !recipe) return;
+    store.set('kochbuch-entwurf-neu', { ...EMPTY, ...recipe, imported: files.length ? 'foto' : 'text' });
+    replace('neu');
+  } catch (err) {
+    if (control.signal.aborted) return;
+    add();
+    if (text) $('#f-paste').value = text;
+    $('#ways').insertAdjacentHTML('afterbegin', `<div class="error" role="alert" style="margin:18px 0 0"><p>${esc(err.message)}</p></div>`);
+  } finally { if (shown) URL.revokeObjectURL(shown); }
+}
+
+/* ---------- Pizzateig-Rechner ---------- */
+// Alle Anteile in Prozent der Mehlmenge (Bäckerprozent).
+const PIZZA = {
+  neapel: { name: 'Neapolitanisch', title: 'Neapolitanischer Pizzateig', weight: 250, water: 63, salt: 2.8, oil: 0 },
+  duenn: { name: 'Dünn und knusprig', title: 'Dünner knuspriger Pizzateig', weight: 220, water: 58, salt: 2.2, oil: 3 },
+  blech: { name: 'Vom Blech', title: 'Pizzateig vom Blech', weight: 800, water: 68, salt: 2.2, oil: 3 },
+};
+// Frischhefe-Richtwerte für eine Küche mit 20 bis 22 °C oder einen Kühlschrank mit 4 bis 6 °C.
+const RISE = {
+  2: { name: '2 Std.', yeast: 3, first: '90 Minuten', second: '30 Minuten' },
+  4: { name: '4 Std.', yeast: 1.1, first: '2 Stunden', second: '2 Stunden' },
+  8: { name: '8 Std.', yeast: .45, first: '5 Stunden', second: '3 Stunden' },
+  24: { name: '1 Tag kühl', yeast: .25, cold: '24 Stunden' },
+  48: { name: '2 Tage kühl', yeast: .15, cold: '48 Stunden' },
+  72: { name: '3 Tage kühl', yeast: .1, cold: '72 Stunden' },
+};
+// wet: Wasser je Teil Mehl im Sauerteig. Mehl und Wasser daraus zählen zum Teig dazu.
+const LEAVEN = {
+  fresh: { name: 'Frische Hefe', part: 'Frischhefe', item: 'frische Hefe' },
+  dry: { name: 'Trockenhefe', part: 'Trockenhefe', item: 'Trockenhefe' },
+  sour: { name: 'Sauerteig, weich', part: 'Sauerteig', item: 'aktiver Weizensauerteig (Mehl und Wasser 1:1)', wet: 1 },
+  madre: { name: 'Lievito Madre, fest', part: 'Lievito Madre', item: 'aktive Lievito Madre (2 Teile Mehl, 1 Teil Wasser)', wet: .5 },
+};
+const SOUR = { 8: 20, 24: 20, 48: 20, 72: 15 };   // Prozent der gesamten Mehlmenge
+
+// Wie viel Hefe es bei anderer Küchentemperatur braucht, als Zweierpotenz gegenüber 22 °C:
+// bei 17 °C doppelt so viel, bei 25 °C die Hälfte, bei 30 °C ein Sechstel.
+const WARMTH = [[17, 1], [22, 0], [25, -1], [30, -2.585]];
+function warmth(t) {
+  const i = t < 22 ? 0 : t < 25 ? 1 : 2;
+  const [[a, x], [b, y]] = WARMTH.slice(i, i + 2);
+  return x + (y - x) * (t - a) / (b - a);
+}
+const MAX_YEAST = 4;   // Prozent Frischhefe, mehr bringt nur Hefegeschmack
+function yeastShare(p) {
+  const base = RISE[p.rise].yeast * (RISE[p.rise].cold ? 1 : 2 ** (warmth(p.temp) - warmth(21))) * (1 + p.adjust / 100);
+  return { share: Math.min(MAX_YEAST, base), capped: base > MAX_YEAST };
+}
+
+function doughFor(p) {
+  const total = p.count * p.weight, { wet } = LEAVEN[p.leaven];
+  const share = wet ? SOUR[p.rise] * (1 + p.adjust / 100) : yeastShare(p).share * (p.leaven === 'dry' ? 1 / 3 : 1);
+  const all = total / (1 + (p.water + p.salt + p.oil + (wet ? 0 : share)) / 100), lift = all * share / 100;
+  const inFlour = wet ? lift / (1 + wet) : 0;
+  return { total, flour: all - inFlour, water: all * p.water / 100 - inFlour * (wet || 0), salt: all * p.salt / 100, oil: all * p.oil / 100, lift };
+}
+const grams = n => (n >= 20 ? Math.round(n) : n >= 1 ? Math.round(n * 10) / 10 : Math.max(.01, Math.round(n * 100) / 100)).toLocaleString('de-DE', { useGrouping: false });
+
+const signed = n => (n ? `${n > 0 ? '+' : '−'}${Math.abs(n)} %` : 'wie berechnet');
+
+function pizzaRecipe(p) {
+  const d = doughFor(p), rise = RISE[p.rise], tray = p.style === 'blech', leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
+  const shape = tray ? `Den Teig in ${p.count} ${p.count === 1 ? 'Stück' : 'Stücke'} teilen und locker rund formen.` : `Den Teig in ${p.count} ${p.count === 1 ? 'Kugel' : 'Kugeln'} zu je ${p.weight} g teilen und straff rund formen.`;
+  return {
+    ...EMPTY, title: PIZZA[p.style].title + (sour ? ' mit Sauerteig' : ''), categories: ['Grundrezept'], tags: ['Pizza'],
+    servings: p.count, unit: tray ? 'Bleche' : 'Pizzen', prep: 25, cook: tray ? 20 : 10, difficulty: 'einfach',
+    ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00) oder Weizenmehl 550`, `${grams(d.water)} ml Wasser`, `${grams(d.salt)} g Salz`,
+      `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
+    steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.', 'Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.']
+      : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
+      `Salz${d.oil ? ' und Olivenöl' : ''} zugeben und 10 Minuten kneten, bis der Teig glatt und elastisch ist.`,
+      ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
+        : [`Abgedeckt ${rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
+      tray ? 'Den Backofen auf 230 °C vorheizen. Den Teig auf dem geölten Blech mit den Fingern flach drücken und belegen.' : 'Den Backofen mit Stein oder Blech so heiß wie möglich vorheizen. Die Kugeln von der Mitte nach außen flach drücken und belegen.',
+      tray ? '20 Minuten backen, bis der Rand goldbraun ist.' : '8 Minuten backen, bis der Rand braune Flecken hat. In einem Pizzaofen geht es viel schneller.'].join('\n'),
+    notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz und einer Gehzeit von ${rise.cold || `${p.rise} Stunden`}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}${p.adjust ? ` ${sour ? 'Sauerteig' : 'Hefe'} von Hand angepasst: ${signed(p.adjust)}.` : ''}`,
+  };
+}
+
+function pizza() {
+  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, adjust: 0, ...PIZZA.neapel };
+  const saved = store.get('kochbuch-pizza');
+  const p = saved && PIZZA[saved.style] && RISE[saved.rise] ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
+  const chips = (key, list) => `<div class="chips wrapd">${list.map(([v, n]) => `<button type="button" class="chip" data-set="${key}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
+  const slide = (id, label, min, max, step) => `<label class="f slide" for="p-${id}"><span>${label}<output id="o-${id}"></output></span><input type="range" id="p-${id}" min="${min}" max="${max}" step="${step}"></label>`;
+  app.innerHTML = `
+    <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Pizzateig-Rechner</h1></div></header>
+    <main class="edit pizza">
+      <section class="dough" aria-live="polite"><dl id="dough"></dl><p id="small"></p></section>
+      <fieldset><legend>Welche Pizza?</legend>${chips('style', Object.entries(PIZZA).map(([k, v]) => [k, v.name]))}</fieldset>
+      <fieldset><legend id="many"></legend><div class="serv"><button type="button" id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button type="button" id="more" aria-label="Mehr">${icon('plus')}</button></div></fieldset>
+      <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', Object.entries(RISE).map(([k, v]) => [k, v.name]))}<span class="hint" id="riseinfo"></span></fieldset>
+      <fieldset><legend>Womit soll er gehen?</legend>${chips('leaven', Object.entries(LEAVEN).map(([k, v]) => [k, v.name]))}</fieldset>
+      <div id="warm">${slide('temp', 'Temperatur in der Küche', 16, 32, 1)}</div>
+      ${slide('adjust', '<span id="fixname"></span>', -50, 100, 5)}<span class="hint" id="fixinfo"></span>
+      ${slide('weight', 'Teig pro Stück', 150, 1200, 10)}
+      ${slide('water', 'Wasseranteil', 50, 85, 1)}
+      ${slide('salt', 'Salz', 1, 4, .1)}
+      ${slide('oil', 'Olivenöl', 0, 8, .5)}
+      <button class="btn main wide" id="keep">Als Rezept speichern</button>
+      <button class="btn wide" id="back0">Zurücksetzen</button>
+    </main>`;
+  const UNIT = { weight: n => `${n} g`, temp: n => `${n} °C`, adjust: signed };
+  const sliders = ['temp', 'adjust', 'weight', 'water', 'salt', 'oil'];
+  const paint = () => {
+    const d = doughFor(p), tray = p.style === 'blech', sour = Boolean(LEAVEN[p.leaven].wet);
+    $('#dough').innerHTML = [['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])]
+      .map(([n, v, u]) => `<div><dt>${n}</dt><dd>${grams(v)} ${u}</dd></div>`).join('');
+    $('#small').textContent = d.lift < 1
+      ? `So wenig Hefe wiegt kaum eine Küchenwaage. Löse 1 g in 100 ml vom Wasser auf und nimm davon ${Math.max(1, Math.round(d.lift * 100))} ml. Den Rest wegschütten und das Wasser wieder auffüllen.` : `Zusammen ${Math.round(d.total)} g Teig.`;
+    $('#many').textContent = tray ? 'Wie viele Bleche?' : 'Wie viele Pizzen?';
+    $('#count').textContent = p.count; $('#less').disabled = p.count <= 1;
+    $$('[data-set]').forEach(b => b.setAttribute('aria-pressed', String(p[b.dataset.set]) === b.dataset.v));
+    $$('[data-set=rise]').forEach(b => { b.disabled = sour && !SOUR[b.dataset.v]; });
+    $('#riseinfo').textContent = sour ? 'Sauerteig braucht mindestens 8 Stunden. Das Auffrischen vorher kommt noch dazu.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
+    const cold = Boolean(RISE[p.rise].cold);
+    $('#warm').hidden = cold || sour;
+    $('#fixname').textContent = sour ? 'Sauerteig anpassen' : 'Hefe anpassen';
+    $('#fixinfo').textContent = !sour && yeastShare(p).capped ? 'Mehr Hefe bringt hier nichts mehr. Gib dem Teig lieber mehr Zeit oder einen wärmeren Platz.'
+      : `${sour ? 'Die Temperatur ändert bei Sauerteig vor allem die Zeit: Wärme macht ihn schneller. ' : cold ? 'Im Kühlschrank spielt die Küchentemperatur kaum eine Rolle. ' : ''}Ging der Teig beim letzten Mal zu langsam, nimm mehr. War er zu schnell reif, nimm weniger.`;
+    sliders.forEach(k => { $(`#p-${k}`).value = p[k]; $(`#o-${k}`).textContent = UNIT[k] ? UNIT[k](p[k]) : `${p[k].toLocaleString('de-DE')} %`; });
+    store.set('kochbuch-pizza', p);
+  };
+  $$('[data-set]').forEach(b => b.onclick = () => {
+    const { set, v } = b.dataset;
+    if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet && !SOUR[p.rise]) p.rise = 24; }
+    else if (set === 'rise') p.rise = Number(v);
+    else { const { weight, water, salt, oil } = PIZZA[v]; Object.assign(p, { style: v, weight, water, salt, oil }); if (v === 'blech') p.count = Math.min(p.count, 2); }
+    paint();
+  });
+  sliders.forEach(k => $(`#p-${k}`).oninput = e => { p[k] = Number(e.target.value); paint(); });
+  $('#less').onclick = () => { p.count = Math.max(1, p.count - 1); paint(); };
+  $('#more').onclick = () => { p.count = Math.min(60, p.count + 1); paint(); };
+  $('#cancel').onclick = () => goBack('');
+  $('#back0').onclick = () => { store.set('kochbuch-pizza', null); pizza(); };
+  $('#keep').onclick = async () => {
+    if (!await mayReplaceDraft()) return;
+    store.set('kochbuch-entwurf-neu', { ...pizzaRecipe(p), imported: 'pizza' });
+    replace('neu');
+  };
+  paint();
+}
+
+/* ---------- Bearbeiten ---------- */
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', .84));
+    if (!blob) throw new Error();
+    return blob;
+  } catch {
+    throw new Error('Dieses Bild kann der Browser nicht öffnen. Versuche es mit JPG oder PNG.');
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const EMPTY = { title: '', intro: '', from: '', categories: [], tags: [], servings: 4, unit: 'Portionen', prep: 0, cook: 0, difficulty: '', ingredients: '', steps: '', notes: '', image: '' };
+
+function edit(original) {
+  const key = `kochbuch-entwurf-${original?.id || 'neu'}`;
+  const saved = store.get(key);
+  // Ein Entwurf passt nur zu dem Stand, auf dem er begonnen wurde.
+  const draft = saved && saved.rev === original?.rev ? saved : null;
+  const r = { ...EMPTY, ...original, ...draft };
+  const field = (id, label, html, hint = '', cls = '') => `<label class="f ${cls}" for="f-${id}"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</label>`;
+  const input = (id, attrs = '') => `<input id="f-${id}" value="${esc(r[id] || '')}" ${attrs}>`;
+  const area = (id, rows, ph) => `<textarea id="f-${id}" rows="${rows}" placeholder="${esc(ph)}">${esc(r[id])}</textarea>`;
+  app.innerHTML = `
+    <header class="ehead"><div><button class="round" id="cancel" type="button" aria-label="Schließen">${icon('x')}</button><h1>${original ? 'Rezept bearbeiten' : 'Neues Rezept'}</h1><button class="btn main" form="form" id="save-top">Speichern</button></div></header>
+    <form class="edit" id="form" novalidate>
+      ${draft ? `<div class="error" style="margin:16px 0 0"><p>${draft.imported === 'pizza' ? 'Dein Pizzateig ist fertig berechnet. Ergänze ihn, wenn du magst, und speichere ihn dann.' : draft.imported ? 'Das ist ein Vorschlag. Schau kurz drüber, vor allem über die Mengen, und speichere ihn dann.' : 'Dein letzter Entwurf ist wieder da.'}</p><button type="button" class="link" id="drop">Entwurf verwerfen</button></div>` : ''}
+      <label class="photo" id="photo"></label>
+      <button type="button" class="link" id="nophoto">Foto entfernen</button>
+      ${field('title', 'Name', input('title', 'maxlength="120" autocomplete="off" placeholder="Wie heißt das Gericht?"'), '', 'big')}
+      ${field('ingredients', 'Zutaten', area('ingredients', 6, '250 g Mehl\n3 Eier\n1/2 TL Salz'), 'Eine Zutat pro Zeile, Menge zuerst. Eine Zeile mit Doppelpunkt am Ende wird zur Überschrift, zum Beispiel „Für den Teig:“.')}
+      <div class="read" id="read" hidden></div>
+      <div class="two">${field('servings', 'Ergibt', input('servings', 'type="number" inputmode="numeric" min="1" max="200"'))}${field('unit', 'Einheit', input('unit', 'maxlength="30" list="units"'))}</div>
+      <datalist id="units"><option>Portionen</option><option>Stück</option><option>Stücke</option><option>Gläser</option><option>Bleche</option></datalist>
+      ${field('steps', 'Zubereitung', area('steps', 7, 'Ofen auf 180 °C vorheizen.\nMehl und Zucker mischen.'), 'Ein Schritt pro Zeile. Zeiten wie „20 Minuten“ werden beim Kochen zum Timer.')}
+      <div class="two">${field('prep', 'Vorbereiten (Min.)', input('prep', 'type="number" inputmode="numeric" min="0" max="10080"'))}${field('cook', 'Kochen (Min.)', input('cook', 'type="number" inputmode="numeric" min="0" max="10080"'))}</div>
+      <fieldset><legend>Kategorien</legend><div class="chips wrapd">${[...CATEGORIES, ...r.categories.filter(c => !CATEGORIES.includes(c))].map(c => `<button type="button" class="chip" data-cat="${esc(c)}" aria-pressed="${r.categories.includes(c)}">${esc(c)}</button>`).join('')}</div></fieldset>
+      ${field('intro', 'Kurz beschrieben', area('intro', 2, 'Was macht es besonders?'))}
+      <div class="two">${field('from', 'Rezept von', input('from', 'maxlength="80" placeholder="Oma, Papa …"'))}${field('difficulty', 'Aufwand', `<select id="f-difficulty">${['', 'einfach', 'mittel', 'anspruchsvoll'].map(d => `<option value="${d}" ${d === r.difficulty ? 'selected' : ''}>${d || 'keine Angabe'}</option>`).join('')}</select>`)}</div>
+      ${field('tags', 'Schlagwörter', `<input id="f-tags" autocomplete="off" value="${esc(r.tags.join(', '))}" placeholder="vegetarisch, schnell">`, 'Mit Komma trennen.')}
+      ${field('notes', 'Notizen', area('notes', 3, 'Tipps, Varianten, was beim nächsten Mal anders soll'))}
+      <div class="save"><button class="btn main" id="save">Speichern</button></div>
+    </form>`;
+
+  let { image } = r, busy = false, dirty = Boolean(draft);
+  const photo = () => {
+    $('#photo').innerHTML = `${image ? `<img src="${esc(api.url(image))}" alt="Foto des Gerichts"><em>Foto ändern</em>` : `<span>${icon('camera')}Foto aufnehmen oder auswählen</span>`}<input type="file" id="f-photo" accept="image/*" aria-label="Foto auswählen">`;
+    $('#nophoto').hidden = !image;
+    $('#f-photo').onchange = async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      lock(true, 'Foto wird geladen …');
+      try { image = await api.upload(await shrink(file)); keep(); } catch (err) { toast(err.message); }
+      if (!$('#form')) return;
+      lock(false); photo();
+    };
+  };
+  const lock = (on, text) => { busy = on; for (const b of [$('#save'), $('#save-top')]) { b.disabled = on; } $('#save').textContent = on ? text : 'Speichern'; };
+  const collect = () => {
+    const v = id => $(`#f-${id}`).value.trim(), n = (id, d) => { const x = Math.round(Number(v(id).replace(',', '.'))); return v(id) && Number.isFinite(x) ? x : d; };
+    return { title: v('title'), intro: v('intro'), from: v('from'), categories: $$('[data-cat][aria-pressed=true]').map(b => b.dataset.cat),
+      tags: v('tags').split(',').map(t => t.trim()).filter(Boolean), servings: Math.max(1, n('servings', 4)), unit: v('unit') || 'Portionen',
+      prep: n('prep', 0), cook: n('cook', 0), difficulty: v('difficulty'), ingredients: v('ingredients'), steps: v('steps'), notes: v('notes'), image };
+  };
+  const keep = () => { dirty = true; store.set(key, { ...collect(), rev: original?.rev, imported: draft?.imported }); };
+  const preview = () => {
+    const items = parseIngredients($('#f-ingredients').value);
+    $('#read').hidden = !items.length;
+    $('#read').innerHTML = `<span class="hint" style="margin:0">So verstehe ich die Mengen</span><ul class="ing">${items.map(it => it.head ? `<li><h3>${esc(it.head)}</h3></li>` : `<li><label><b>${esc(amount(it, 1))}</b><span>${esc(it.name)}</span></label></li>`).join('')}</ul>`;
+  };
+  photo(); preview();
+  $('#nophoto').onclick = () => { image = ''; keep(); photo(); };
+  $('#f-ingredients').addEventListener('input', preview);
+  $('#form').addEventListener('input', e => { if (e.target.type !== 'file') keep(); });
+  $$('[data-cat]').forEach(b => b.onclick = () => { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); keep(); });
+  const leave = () => goBack(original ? `r-${original.id}` : '');
+  $('#cancel').onclick = async () => {
+    if (dirty && !await ask('Änderungen verwerfen?', 'Was du hier eingegeben hast, geht verloren.', 'Verwerfen', 'Weiter bearbeiten', true)) return;
+    store.set(key, null); leave();
+  };
+  if ($('#drop')) $('#drop').onclick = () => { store.set(key, null); edit(original); };
+  $('#form').onsubmit = async e => {
+    e.preventDefault();
+    if (busy) return;
+    const data = collect();
+    if (!data.title) { toast('Gib dem Rezept noch einen Namen.'); $('#f-title').focus(); return; }
+    lock(true, 'Wird gespeichert …');
+    try {
+      let done;
+      try { done = await api.save({ ...data, id: original?.id, rev: original?.rev }); } catch (err) {
+        if (err.status !== 409) throw err;
+        const mine = await ask('Inzwischen geändert', 'Jemand anderes hat dieses Rezept gespeichert, während du es bearbeitet hast. Welche Fassung soll gelten?', 'Meine speichern', 'Andere behalten');
+        done = mine ? await api.save({ ...data, id: original.id, rev: err.data.aktuell.rev }) : err.data.aktuell;
+      }
+      put(done); store.set(key, null); servings.delete(done.id); ticked.delete(done.id);
+      if (original) leave(); else replace(`r-${done.id}`);
+      toast('Gespeichert');
+    } catch (err) { lock(false); toast(err.message); }
+  };
+}
+
+/* ---------- Ablauf ---------- */
+let last = null;
+function render() {
+  const hash = location.hash.slice(1);
+  document.body.classList.toggle('tabbed', !locked && /^(|einkauf|mehr|woche(-.*)?)$/.test(hash));
+  if ($('#ask').open) $('#ask').close();
+  if (locked) { lockScreen(); return; }
+  const [, planned] = hash.match(/^(?:woche|kauf)-(\d{4}-\d\d-\d\d)$/) || [];
+  const [, kind, id] = hash.match(/^(r|koch|edit|kauf)-(\w+)$/) || [];
+  if (last === '') view.scroll = render.y || 0;
+  if (kind !== 'koch') stayAwake(false);
+  const r = id && find(id);
+  if (id && !r) { if (!loadError) toast('Dieses Rezept gibt es nicht mehr.'); last = ''; history.replaceState({ d: depth }, '', '#'); home(); return; }
+  document.title = r ? `${r.title} – Kochbuch` : 'Kochbuch';
+  if (hash !== 'plus') running?.abort();
+  if (hash === 'plus') add();
+  else if (hash === 'pizza') pizza();
+  else if (hash === 'woche') week(today());
+  else if (planned && hash.startsWith('woche')) week(planned);
+  else if (planned) choose(plan.filter(p => p.day >= planned && p.day >= today() && p.day <= plus(planned, 6) && find(p.recipe)).map(p => ({ r: find(p.recipe), factor: p.servings / find(p.recipe).servings })), 'Für alle Gerichte, die diese Woche noch kommen', 'woche');
+  else if (kind === 'kauf') choose([{ r, factor: factorOf(r) }], `${r.title}, ${servings.get(r.id) || r.servings} ${r.unit}`, `r-${r.id}`);
+  else if (hash === 'einkauf') shop();
+  else if (hash === 'mehr') more();
+  else if (hash === 'papierkorb') bin();
+  else if (hash === 'neu') edit(null);
+  else if (kind === 'edit') edit(r);
+  else if (kind === 'koch' && stepsOf(r).length) cook(r);
+  else if (r) detail(r);
+  else home();
+  const key = kind || planned || ['neu', 'plus', 'pizza', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
+  if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
+  last = key;
+}
+addEventListener('scroll', () => { if (last === '') render.y = scrollY; }, { passive: true });
+if (history.state?.d == null) history.replaceState({ d: 0 }, '');
+addEventListener('hashchange', () => { track(); render(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }
+  if (/^#(neu|plus|pizza|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
+  if (location.hash === '#einkauf') { loadShop(); return; }
+  const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
+  await refresh();
+  if (hash === location.hash && !$('#ask').open && document.activeElement?.id !== 'q' && before !== state()) render();
+});
+refresh().then(() => { render(); tick(); });
+if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

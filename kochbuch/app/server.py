@@ -1,0 +1,788 @@
+"""Kochbuch-Server: liefert die Web-App aus und speichert Rezepte und Bilder.
+
+Kommt ohne Zusatzpakete aus. Alles Dauerhafte liegt in DATA_DIR:
+  kochbuch.db   Rezepte, Wochenplan, Bewertungen, Einstellungen (SQLite)
+  bilder/       hochgeladene Fotos
+"""
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+import importer
+import shopping
+from errors import ApiError
+
+VERSION = "0.7.0"
+DATA = Path(os.environ.get("DATA_DIR", "/data"))
+PORT = int(os.environ.get("PORT", "8099"))
+HERE = Path(__file__).resolve().parent
+WEB = HERE / "web"
+IMAGES = DATA / "bilder"
+MAX_JSON = 512 * 1024
+MAX_IMAGE = 12 * 1024 * 1024
+MAX_BACKUP = 4 * 1024 ** 3
+TRASH_DAYS = 30
+PLAN_DAYS = 60
+# Von dieser Adresse kommen Anfragen über die Seitenleiste. Dort hat Home Assistant die
+# Anmeldung schon geprüft, deshalb gilt die Familien-PIN nur für den direkten Zugang.
+INGRESS = os.environ.get("INGRESS_IP", "172.30.32.2")
+COOKIE = "kochbuch_zugang"
+
+IMAGE_NAME = re.compile(r"[0-9a-f]{24}\.(jpg|png|webp)")
+EXAMPLE_NAME = re.compile(r"beispiele/[a-z-]+\.svg")
+DIFFICULTY = ("", "einfach", "mittel", "anspruchsvoll")
+
+
+def db():
+    con = sqlite3.connect(DATA / "kochbuch.db", timeout=15)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+class session:
+    """Eine Verbindung pro Anfrage: speichert bei Erfolg, verwirft bei Fehlern."""
+
+    def __enter__(self):
+        self.con = db()
+        return self.con
+
+    def __exit__(self, kind, *_):
+        try:
+            self.con.rollback() if kind else self.con.commit()
+        finally:
+            self.con.close()
+
+
+def now():
+    return int(time.time() * 1000)
+
+
+def setup():
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    with session() as con:
+        con.execute("PRAGMA journal_mode=WAL")
+        # user_version zählt mit, was dieses Kochbuch schon bekommen hat. So kommen neue
+        # Rezepte auch in bestehende Kochbücher, aber nie ein zweites Mal.
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
+            con.execute(
+                """CREATE TABLE recipes (
+                     id TEXT PRIMARY KEY, data TEXT NOT NULL, image TEXT NOT NULL DEFAULT '',
+                     favorite INTEGER NOT NULL DEFAULT 0, example INTEGER NOT NULL DEFAULT 0,
+                     rev INTEGER NOT NULL DEFAULT 1, created INTEGER NOT NULL,
+                     updated INTEGER NOT NULL, deleted INTEGER)"""
+            )
+            for i, recipe in enumerate(json.loads((HERE / "beispiele.json").read_text("utf-8"))):
+                insert(con, clean(recipe), example=1, stamp=now() - 1000 - i)
+        if version < 2:
+            for i, recipe in enumerate(json.loads((HERE / "rezepte-neu.json").read_text("utf-8"))):
+                insert(con, clean(recipe), stamp=now() - i)
+        if version < 3:
+            con.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            con.execute(
+                """CREATE TABLE plan (
+                     id TEXT PRIMARY KEY, day TEXT NOT NULL, recipe TEXT NOT NULL DEFAULT '',
+                     title TEXT NOT NULL, servings INTEGER NOT NULL, created INTEGER NOT NULL)"""
+            )
+            con.execute(
+                """CREATE TABLE ratings (
+                     id TEXT PRIMARY KEY, recipe TEXT NOT NULL, stars INTEGER NOT NULL,
+                     text TEXT NOT NULL, created INTEGER NOT NULL)"""
+            )
+            con.execute("PRAGMA user_version = 3")
+    tidy()
+
+
+def tidy():
+    """Entfernt lange gelöschte Rezepte und Fotos, die zu keinem Rezept gehören."""
+    with session() as con:
+        con.execute("DELETE FROM recipes WHERE deleted < ?", (now() - TRASH_DAYS * 86400_000,))
+        con.execute("DELETE FROM ratings WHERE recipe NOT IN (SELECT id FROM recipes)")
+        con.execute("DELETE FROM plan WHERE day < date('now', ?)", (f"-{PLAN_DAYS} days",))
+        used = {r["image"] for r in con.execute("SELECT image FROM recipes")}
+    for file in IMAGES.iterdir():
+        if file.name not in used and time.time() - file.stat().st_mtime > 7 * 86400:
+            file.unlink(missing_ok=True)
+
+
+def text(value, limit):
+    if not isinstance(value, str):
+        return ""
+    return value.replace("\r\n", "\n").replace("\0", "").strip()[:limit]
+
+
+def number(value, low, high, default):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return default
+    return int(min(max(value, low), high))
+
+
+def words(value, count):
+    out = []
+    for item in value if isinstance(value, list) else []:
+        item = text(item, 40)
+        if item and item not in out:
+            out.append(item)
+    return out[:count]
+
+
+def clean(raw):
+    if not isinstance(raw, dict):
+        raise ApiError(400, "Das Rezept konnte nicht gelesen werden.")
+    recipe = {
+        "title": text(raw.get("title"), 120),
+        "intro": text(raw.get("intro"), 600),
+        "from": text(raw.get("from"), 80),
+        "categories": words(raw.get("categories"), 10),
+        "tags": words(raw.get("tags"), 20),
+        "servings": number(raw.get("servings"), 1, 200, 4),
+        "unit": text(raw.get("unit"), 30) or "Portionen",
+        "prep": number(raw.get("prep"), 0, 10080, 0),
+        "cook": number(raw.get("cook"), 0, 10080, 0),
+        "difficulty": raw.get("difficulty") if raw.get("difficulty") in DIFFICULTY else "",
+        "ingredients": text(raw.get("ingredients"), 20000),
+        "steps": text(raw.get("steps"), 60000),
+        "notes": text(raw.get("notes"), 8000),
+    }
+    if not recipe["title"]:
+        raise ApiError(400, "Das Rezept braucht einen Namen.")
+    image = raw.get("image") or ""
+    if not isinstance(image, str):
+        image = ""
+    if IMAGE_NAME.fullmatch(image):
+        if not (IMAGES / image).is_file():
+            raise ApiError(400, "Das Foto fehlt auf dem Server. Bitte noch einmal auswählen.")
+    elif not (EXAMPLE_NAME.fullmatch(image) and (WEB / image).is_file()):
+        image = ""
+    return recipe, image
+
+
+def insert(con, cleaned, example=0, stamp=None):
+    recipe, image = cleaned
+    rid, stamp = secrets.token_hex(6), stamp or now()
+    con.execute(
+        "INSERT INTO recipes (id, data, image, example, created, updated) VALUES (?,?,?,?,?,?)",
+        (rid, json.dumps(recipe, ensure_ascii=False), image, example, stamp, stamp),
+    )
+    return rid
+
+
+def load(con, rid):
+    row = con.execute("SELECT * FROM recipes WHERE id = ? AND deleted IS NULL", (rid,)).fetchone()
+    if not row:
+        raise ApiError(404, "Dieses Rezept gibt es nicht mehr.")
+    return public(row, ratings(con, rid))
+
+
+def ratings(con, rid=None):
+    """Bewertungen eines Rezepts, ohne rid die aller Rezepte nach Rezept sortiert."""
+    where, args = ("WHERE recipe = ?", (rid,)) if rid else ("", ())
+    found = {}
+    for r in con.execute(f"SELECT * FROM ratings {where} ORDER BY created DESC", args):
+        found.setdefault(r["recipe"], []).append({k: r[k] for k in ("id", "stars", "text", "created")})
+    return found.get(rid, []) if rid else found
+
+
+def public(row, rated=()):
+    return {
+        **json.loads(row["data"]),
+        "id": row["id"], "image": row["image"], "favorite": bool(row["favorite"]),
+        "example": bool(row["example"]), "rev": row["rev"],
+        "created": row["created"], "updated": row["updated"],
+        "ratings": list(rated),
+    }
+
+
+# --- Wochenplan ---------------------------------------------------------------
+def plan_entry(con, raw):
+    raw = raw if isinstance(raw, dict) else {}
+    day = text(raw.get("day"), 10)
+    try:
+        time.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise ApiError(400, "Dieser Tag ist ungültig.") from None
+    rid, title = text(raw.get("recipe"), 40), text(raw.get("title"), 120)
+    if rid:
+        title = load(con, rid)["title"]
+    if not title:
+        raise ApiError(400, "Wähle ein Rezept oder schreib etwas dazu.")
+    return day, rid, title, number(raw.get("servings"), 1, 200, 4)
+
+
+# --- Zugang ---------------------------------------------------------------------
+def setting(con, key):
+    row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def set_setting(con, key, value):
+    if value is None:
+        con.execute("DELETE FROM settings WHERE key=?", (key,))
+    else:
+        con.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value)))
+
+
+def pin_hash(pin, salt):
+    return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 200_000).hex()
+
+
+def set_pin(con, pin):
+    if not pin:
+        return set_setting(con, "pin", None)
+    if not re.fullmatch(r"[0-9]{4,8}", pin):
+        raise ApiError(400, "Die PIN braucht 4 bis 8 Ziffern.")
+    salt = secrets.token_hex(16)
+    # Ein neuer Schlüssel meldet alle Geräte ab, die noch die alte PIN benutzt haben.
+    set_setting(con, "pin", {"salt": salt, "hash": pin_hash(pin, salt), "key": secrets.token_hex(32)})
+
+
+failures = {}
+failures_lock = threading.Lock()
+
+
+def check_pin(saved, pin, address):
+    """Nach fünf Fehlversuchen wächst die Wartezeit von 1 Minute bis 1 Stunde."""
+    with failures_lock:
+        count, until = failures.get(address, (0, 0))
+        left = until - time.time()
+        if left > 0:
+            raise ApiError(429, f"Zu viele Versuche. Warte noch {int(left // 60) + 1} Min.")
+        if hmac.compare_digest(pin_hash(pin, saved["salt"]), saved["hash"]):
+            failures.pop(address, None)
+            return
+        count += 1
+        wait = min(3600, 60 * 2 ** (count - 5)) if count >= 5 else 0
+        failures[address] = (count, time.time() + wait)
+    raise ApiError(403, "Diese PIN stimmt nicht.")
+
+
+# --- Sicherung --------------------------------------------------------------------
+def write_backup(target):
+    with session() as con:
+        rows = {name: [dict(r) for r in con.execute(f"SELECT * FROM {name}")]
+                for name in ("recipes", "plan", "ratings")}
+    with zipfile.ZipFile(target, "w") as z:
+        z.writestr("kochbuch.json", json.dumps({"format": 1, **rows}, ensure_ascii=False))
+        for name in sorted({r["image"] for r in rows["recipes"]}):
+            if IMAGE_NAME.fullmatch(name) and (IMAGES / name).is_file():
+                z.write(IMAGES / name, f"bilder/{name}")
+
+
+def read_backup(source):
+    """Fügt eine Sicherung hinzu. Vorhandene Rezepte werden nie überschrieben."""
+    try:
+        with zipfile.ZipFile(source) as z:
+            with z.open("kochbuch.json") as f:
+                data = json.loads(f.read(256 * 1024 * 1024))
+            if not isinstance(data, dict) or data.get("format") != 1:
+                raise ValueError
+            recipes, plan, rated = ([r for r in data.get(k, []) if isinstance(r, dict)]
+                                    for k in ("recipes", "plan", "ratings"))
+            for name in {r.get("image") for r in recipes}:
+                if isinstance(name, str) and IMAGE_NAME.fullmatch(name) and not (IMAGES / name).exists():
+                    try:
+                        with z.open(f"bilder/{name}") as f:
+                            picture = f.read(MAX_IMAGE + 1)
+                    except KeyError:
+                        continue
+                    if len(picture) <= MAX_IMAGE and image_type(picture):
+                        (IMAGES / name).write_bytes(picture)
+    except (zipfile.BadZipFile, KeyError, ValueError, TypeError):
+        raise ApiError(400, "Das ist keine Sicherung aus dem Kochbuch.") from None
+    added, same = 0, {}
+    with session() as con:
+        known = {r["id"] for r in con.execute("SELECT id FROM recipes")}
+        twins = {r["data"]: r for r in con.execute("SELECT * FROM recipes WHERE deleted IS NULL")}
+        for r in recipes:
+            rid = r.get("id")
+            if not isinstance(rid, str) or not re.fullmatch(r"\w{1,40}", rid) or rid in known:
+                continue
+            try:
+                raw = json.loads(r.get("data") or "")
+                if not (IMAGES / str(r.get("image"))).is_file() and IMAGE_NAME.fullmatch(str(r.get("image"))):
+                    r["image"] = ""
+                recipe, image = clean({**raw, "image": r.get("image")})
+            except (ApiError, ValueError, TypeError):
+                continue
+            packed = json.dumps(recipe, ensure_ascii=False)
+            fav, gone = int(bool(r.get("favorite"))), r.get("deleted") if isinstance(r.get("deleted"), int) else None
+            if packed in twins:
+                # Beispiele und mitgelieferte Rezepte sind in einem neuen Kochbuch schon da.
+                twin = twins[packed]
+                same[rid] = twin["id"]
+                if gone and twin["rev"] == 1:
+                    con.execute("UPDATE recipes SET deleted=? WHERE id=?", (gone, twin["id"]))
+                elif fav:
+                    con.execute("UPDATE recipes SET favorite=1 WHERE id=?", (twin["id"],))
+                continue
+            stamp = number(r.get("created"), 0, now(), now())
+            con.execute("INSERT INTO recipes VALUES (?,?,?,?,?,?,?,?,?)",
+                        (rid, packed, image, fav, int(bool(r.get("example"))), number(r.get("rev"), 1, 10**9, 1),
+                         stamp, number(r.get("updated"), 0, now(), stamp), gone))
+            added += not gone
+        known = {r["id"] for r in con.execute("SELECT id FROM recipes")}
+        for p in plan:
+            rid = same.get(p.get("recipe"), p.get("recipe"))
+            if re.fullmatch(r"\d{4}-\d\d-\d\d", str(p.get("day"))) and text(p.get("title"), 120):
+                con.execute("INSERT OR IGNORE INTO plan VALUES (?,?,?,?,?,?)",
+                            (str(p.get("id"))[:40], p["day"], rid if rid in known else "", text(p["title"], 120),
+                             number(p.get("servings"), 1, 200, 4), number(p.get("created"), 0, now(), now())))
+        for n in rated:
+            rid = same.get(n.get("recipe"), n.get("recipe"))
+            if rid in known:
+                con.execute("INSERT OR IGNORE INTO ratings VALUES (?,?,?,?,?)",
+                            (str(n.get("id"))[:40], rid, number(n.get("stars"), 0, 5, 0), text(n.get("text"), 1000),
+                             number(n.get("created"), 0, now(), now())))
+    tidy()
+    return added
+
+
+def image_type(data):
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    raise ApiError(415, "Dieses Bildformat wird nicht unterstützt.")
+
+
+def store_image(data):
+    name = f"{secrets.token_hex(12)}.{image_type(data)}"
+    temp = IMAGES / (name + ".tmp")
+    temp.write_bytes(data)
+    temp.replace(IMAGES / name)
+    return name
+
+
+# --- Import -----------------------------------------------------------------
+# Läuft im Hintergrund, weil ein KI-Dienst länger braucht, als eine Anfrage offen bleiben soll.
+jobs = {}
+jobs_lock = threading.Lock()
+
+
+def start_import(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    source = text(raw.get("text"), importer.MAX_TEXT)
+    names = [n for n in as_strings(raw.get("images"))[:4] if IMAGE_NAME.fullmatch(n) and (IMAGES / n).is_file()]
+    if not source and not names:
+        raise ApiError(400, "Wähle ein Foto oder füge einen Link oder Text ein.")
+    with jobs_lock:
+        for old in [k for k, j in jobs.items() if time.time() - j["start"] > 900]:
+            del jobs[old]
+        if sum(j["state"] == "läuft" for j in jobs.values()) >= 3:
+            raise ApiError(429, "Es laufen schon mehrere Importe. Warte kurz.")
+        job = secrets.token_hex(8)
+        jobs[job] = {"state": "läuft", "start": time.time()}
+    threading.Thread(target=run_import, args=(job, source, names), daemon=True).start()
+    return job
+
+
+def as_strings(value):
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def run_import(job, source, names):
+    try:
+        result = {"state": "fertig", "recipe": import_recipe(source, names)}
+    except (importer.ImportFailed, ApiError) as err:
+        result = {"state": "fehler", "fehler": str(err)}
+    except Exception as err:  # noqa: BLE001
+        print("FEHLER Import", repr(err), flush=True)
+        result = {"state": "fehler", "fehler": "Beim Import ist etwas schiefgegangen."}
+    with jobs_lock:
+        if job in jobs:
+            jobs[job].update(result)
+
+
+def import_recipe(source, names):
+    image = ""
+    if names:
+        draft, dish = importer.ask_ai([IMAGES / n for n in names])
+        image = names[0] if dish else ""
+    elif re.fullmatch(r"(https?://)?[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?", source):
+        address = source if source.startswith("http") else f"https://{source}"
+        data, charset, address = importer.fetch(address, importer.MAX_PAGE)
+        try:
+            html = data.decode(charset, "replace")
+        except LookupError:
+            html = data.decode("utf-8", "replace")
+        found = importer.from_page(html, address)
+        if found:
+            draft, picture = found
+            if picture:
+                try:
+                    image = store_image(importer.fetch(picture, MAX_IMAGE)[0])
+                except (importer.ImportFailed, ApiError):
+                    image = ""  # Das Rezept ist auch ohne Bild etwas wert.
+        elif importer.ai_entities():
+            draft, _ = importer.ask_ai(text=importer.readable(html))
+            draft["notes"] = "\n".join(filter(None, [draft["notes"], f"Quelle: {address}"]))
+        else:
+            raise importer.ImportFailed("Auf dieser Seite wurden keine Rezeptdaten gefunden.")
+    else:
+        draft, _ = importer.ask_ai(text=source)
+    recipe, image = clean({**draft, "image": image})
+    return {**recipe, "image": image}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "Kochbuch"
+    timeout = 60
+
+    def log_message(self, fmt, *args):
+        if self.command not in ("GET", "HEAD"):
+            print(self.log_date_time_string(), fmt % args, flush=True)
+
+    # --- Antworten -------------------------------------------------------
+    def reply(self, status, body=b"", kind="application/json; charset=utf-8", cache="no-store", headers=()):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for name, value in headers:
+            self.send_header(name, value)
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def file(self, path, cache="no-cache"):
+        kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if kind.startswith("text/") or kind.endswith("javascript"):
+            kind += "; charset=utf-8"
+        self.reply(200, path.read_bytes(), kind, cache)
+
+    def size(self, limit):
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            size = -1
+        if size < 0:
+            self.close_connection = True
+            raise ApiError(411, "Die Anfrage war unvollständig.")
+        if size > limit:
+            self.close_connection = True
+            raise ApiError(413, "Die Datei ist zu groß.")
+        return size
+
+    def body(self, limit):
+        size = self.size(limit)
+        data = self.rfile.read(size)
+        if len(data) != size:
+            self.close_connection = True
+            raise ApiError(400, "Die Übertragung wurde unterbrochen.")
+        return data
+
+    def json(self):
+        try:
+            return json.loads(self.body(MAX_JSON) or b"{}")
+        except ValueError:
+            raise ApiError(400, "Die Daten konnten nicht gelesen werden.") from None
+
+    # --- Zugang ----------------------------------------------------------
+    def inside(self):
+        return self.client_address[0] == INGRESS
+
+    def allowed(self, path):
+        """Ohne PIN sind nur die leere Oberfläche und die Anmeldung erreichbar."""
+        if self.inside() or not path.startswith(("api/", "bilder/")) or path == "api/access":
+            return True
+        with session() as con:
+            pin = setting(con, "pin")
+        return not pin or self.has_key(pin)
+
+    def has_key(self, pin):
+        found = re.search(rf"(?:^|;\s*){COOKIE}=([0-9a-f]+)", self.headers.get("Cookie", ""))
+        return bool(found) and hmac.compare_digest(found[1], pin["key"])
+
+    def send_backup(self):
+        with tempfile.TemporaryFile(dir=DATA) as file:
+            write_backup(file)
+            size = file.tell()
+            file.seek(0)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="kochbuch-sicherung-{time.strftime("%Y-%m-%d")}.zip"')
+            self.end_headers()
+            if self.command != "HEAD":
+                shutil.copyfileobj(file, self.wfile)
+
+    def take_backup(self):
+        left = self.size(MAX_BACKUP)
+        with tempfile.TemporaryFile(dir=DATA) as file:
+            while left:
+                part = self.rfile.read(min(left, 1 << 20))
+                if not part:
+                    self.close_connection = True
+                    raise ApiError(400, "Die Übertragung wurde unterbrochen.")
+                file.write(part)
+                left -= len(part)
+            return read_backup(file)
+
+    # --- Verteiler -------------------------------------------------------
+    def handle_any(self):
+        path = unquote(urlsplit(self.path).path).strip("/")
+        try:
+            if not self.allowed(path):
+                self.close_connection = True
+                raise ApiError(401, "Bitte gib die Familien-PIN ein.")
+            if self.command in ("GET", "HEAD"):
+                self.get(path)
+            else:
+                # Fremde Webseiten können diesen Header nicht ohne Erlaubnis setzen.
+                if self.headers.get("X-Kochbuch") != "1":
+                    self.close_connection = True
+                    raise ApiError(403, "Anfrage abgelehnt.")
+                self.change(path)
+        except ApiError as err:
+            self.reply(err.status, err.body)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+        except Exception as err:  # noqa: BLE001 - Server soll weiterlaufen
+            print("FEHLER", self.command, path, repr(err), flush=True)
+            self.close_connection = True
+            self.reply(500, {"fehler": "Auf dem Server ist etwas schiefgegangen."})
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+
+    def get(self, path):
+        if path == "api/recipes":
+            with session() as con:
+                rows = con.execute(
+                    "SELECT * FROM recipes WHERE deleted IS NULL ORDER BY created DESC"
+                ).fetchall()
+                rated = ratings(con)
+            return self.reply(200, [public(r, rated.get(r["id"], ())) for r in rows])
+        if path == "api/trash":
+            with session() as con:
+                rows = con.execute(
+                    "SELECT * FROM recipes WHERE deleted IS NOT NULL ORDER BY deleted DESC").fetchall()
+            return self.reply(200, [{**public(r), "deleted": r["deleted"]} for r in rows])
+        if path == "api/plan":
+            with session() as con:
+                rows = con.execute("SELECT * FROM plan ORDER BY day, created").fetchall()
+            return self.reply(200, [dict(r) for r in rows])
+        if path == "api/shopping":
+            with session() as con:
+                chosen = setting(con, "list")
+            return self.reply(200, shopping.overview(chosen))
+        if path == "api/access":
+            with session() as con:
+                pin = setting(con, "pin")
+            return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION,
+                                    "open": not pin or self.inside() or self.has_key(pin)})
+        if path == "api/backup":
+            return self.send_backup()
+        if path == "api/import":
+            return self.reply(200, {"ki": bool(importer.ai_entities())})
+        if path.startswith("api/import/"):
+            with jobs_lock:
+                job = dict(jobs.get(path[11:]) or {})
+            if not job:
+                raise ApiError(404, "Dieser Import ist abgelaufen. Starte ihn bitte neu.")
+            return self.reply(200, {k: v for k, v in job.items() if k != "start"})
+        if path == "health":
+            with session() as con:
+                con.execute("SELECT count(*) FROM recipes").fetchone()
+            return self.reply(200, {"ok": True})
+        if path.startswith("bilder/"):
+            name = path[7:]
+            if IMAGE_NAME.fullmatch(name) and (IMAGES / name).is_file():
+                return self.file(IMAGES / name, "private, max-age=31536000, immutable")
+            raise ApiError(404, "Bild nicht gefunden.")
+        target = (WEB / (path or "index.html")).resolve()
+        if target.is_relative_to(WEB) and target.is_file():
+            return self.file(target)
+        raise ApiError(404, "Nicht gefunden.")
+
+    def change(self, path):
+        route = (self.command, *path.split("/"))
+        match route:
+            case ("POST", "api", "images"):
+                data = self.body(MAX_IMAGE)
+                self.reply(201, {"image": store_image(data)})
+            case ("POST", "api", "import"):
+                self.reply(202, {"job": start_import(self.json())})
+            case ("POST", "api", "recipes"):
+                cleaned = clean(self.json())
+                with session() as con:
+                    recipe = load(con, insert(con, cleaned))
+                self.reply(201, recipe)
+            case ("PUT", "api", "recipes", rid):
+                raw = self.json()
+                recipe, image = clean(raw)
+                with session() as con:
+                    # rev verhindert, dass zwei Personen sich gegenseitig überschreiben.
+                    done = con.execute(
+                        "UPDATE recipes SET data=?, image=?, example=0, updated=?, rev=rev+1 "
+                        "WHERE id=? AND rev=? AND deleted IS NULL",
+                        (json.dumps(recipe, ensure_ascii=False), image, now(), rid, raw.get("rev")),
+                    ).rowcount
+                    current = load(con, rid)
+                if not done:
+                    raise ApiError(409, "Jemand anderes hat dieses Rezept inzwischen geändert.",
+                                   aktuell=current)
+                self.reply(200, current)
+            case ("PATCH", "api", "recipes", rid):
+                raw = self.json()
+                with session() as con:
+                    con.execute("UPDATE recipes SET favorite=? WHERE id=?",
+                                (int(isinstance(raw, dict) and raw.get("favorite") is True), rid))
+                    recipe = load(con, rid)
+                self.reply(200, recipe)
+            case ("DELETE", "api", "recipes", rid):
+                self.json()
+                with session() as con:
+                    load(con, rid)
+                    con.execute("UPDATE recipes SET deleted=? WHERE id=?", (now(), rid))
+                tidy()
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "recipes", rid, "restore"):
+                self.json()
+                with session() as con:
+                    con.execute("UPDATE recipes SET deleted=NULL WHERE id=?", (rid,))
+                    recipe = load(con, rid)
+                self.reply(200, recipe)
+            case ("DELETE", "api", "trash"):
+                self.json()
+                with session() as con:
+                    con.execute("DELETE FROM recipes WHERE deleted IS NOT NULL")
+                tidy()
+                self.reply(200, {"ok": True})
+            case ("DELETE", "api", "trash", rid):
+                self.json()
+                with session() as con:
+                    con.execute("DELETE FROM recipes WHERE id=? AND deleted IS NOT NULL", (rid,))
+                tidy()
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "recipes", rid, "ratings"):
+                raw = self.json()
+                raw = raw if isinstance(raw, dict) else {}
+                stars, note = number(raw.get("stars"), 0, 5, 0), text(raw.get("text"), 1000)
+                if not stars and not note:
+                    raise ApiError(400, "Vergib Sterne oder schreib eine Notiz.")
+                with session() as con:
+                    load(con, rid)
+                    con.execute("INSERT INTO ratings VALUES (?,?,?,?,?)",
+                                (secrets.token_hex(6), rid, stars, note, now()))
+                    recipe = load(con, rid)
+                self.reply(201, recipe)
+            case ("DELETE", "api", "recipes", rid, "ratings", nid):
+                self.json()
+                with session() as con:
+                    con.execute("DELETE FROM ratings WHERE id=? AND recipe=?", (nid, rid))
+                    recipe = load(con, rid)
+                self.reply(200, recipe)
+            case ("POST", "api", "plan"):
+                raw = self.json()
+                with session() as con:
+                    con.execute("INSERT INTO plan VALUES (?,?,?,?,?,?)",
+                                (secrets.token_hex(6), *plan_entry(con, raw), now()))
+                self.reply(201, {"ok": True})
+            case ("PATCH", "api", "plan", pid):
+                raw = self.json()
+                raw = raw if isinstance(raw, dict) else {}
+                with session() as con:
+                    old = con.execute("SELECT * FROM plan WHERE id=?", (pid,)).fetchone()
+                    if not old:
+                        raise ApiError(404, "Dieser Eintrag ist nicht mehr im Wochenplan.")
+                    day, _, _, count = plan_entry(con, {"title": old["title"], "day": raw.get("day", old["day"]),
+                                                        "servings": raw.get("servings", old["servings"])})
+                    con.execute("UPDATE plan SET day=?, servings=? WHERE id=?", (day, count, pid))
+                self.reply(200, {"ok": True})
+            case ("DELETE", "api", "plan", pid):
+                self.json()
+                with session() as con:
+                    con.execute("DELETE FROM plan WHERE id=?", (pid,))
+                self.reply(200, {"ok": True})
+            case (_, "api", "shopping", *_):
+                self.change_shopping(route)
+            case ("POST", "api", "access"):
+                raw = self.json()
+                with session() as con:
+                    pin = setting(con, "pin")
+                headers = []
+                if pin:
+                    check_pin(pin, text(raw.get("pin") if isinstance(raw, dict) else "", 20), self.client_address[0])
+                    headers = [("Set-Cookie", f"{COOKIE}={pin['key']}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax")]
+                self.reply(200, {"ok": True}, headers=headers)
+            case ("PUT", "api", "access"):
+                raw = self.json()
+                if not self.inside():
+                    raise ApiError(403, "Die PIN lässt sich nur in Home Assistant über die Seitenleiste ändern.")
+                with session() as con:
+                    set_pin(con, text(raw.get("pin") if isinstance(raw, dict) else "", 20))
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "backup"):
+                self.reply(200, {"added": self.take_backup()})
+            case ("DELETE", "api", "examples"):
+                self.json()
+                with session() as con:
+                    con.execute("UPDATE recipes SET deleted=? WHERE example=1 AND deleted IS NULL",
+                                (now(),))
+                self.reply(200, {"ok": True})
+            case _:
+                self.close_connection = True
+                raise ApiError(404, "Nicht gefunden.")
+
+    def change_shopping(self, route):
+        raw = self.json()
+        raw = raw if isinstance(raw, dict) else {}
+        with session() as con:
+            chosen = setting(con, "list")
+        match route:
+            case ("POST", "api", "shopping"):
+                items = [i for i in (text(i, 200) for i in as_strings(raw.get("items"))) if i][:200]
+                if not items:
+                    raise ApiError(400, "Es ist nichts ausgewählt.")
+                self.reply(200, {"added": shopping.add(chosen, items)})
+            case ("PATCH", "api", "shopping"):
+                shopping.tick(chosen, text(raw.get("uid"), 500), raw.get("done") is True)
+                self.reply(200, {"ok": True})
+            case ("DELETE", "api", "shopping", "done"):
+                shopping.clear(chosen)
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "shopping"):
+                wanted = text(raw.get("list"), 200)
+                if wanted not in [entry["id"] for entry in shopping.lists()]:
+                    raise ApiError(400, "Diese Liste gibt es in Home Assistant nicht.")
+                with session() as con:
+                    set_setting(con, "list", wanted)
+                self.reply(200, {"ok": True})
+            case _:
+                raise ApiError(404, "Nicht gefunden.")
+
+
+if __name__ == "__main__":
+    mimetypes.add_type("application/manifest+json", ".webmanifest")
+    mimetypes.add_type("font/woff2", ".woff2")
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("image/svg+xml", ".svg")
+    mimetypes.add_type("image/webp", ".webp")
+    setup()
+    importer.tidy()
+    print(f"Kochbuch läuft auf Port {PORT}, Daten in {DATA}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

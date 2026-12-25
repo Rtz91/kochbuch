@@ -1,0 +1,307 @@
+"""Rezepte aus Webseiten, Texten und Fotos übernehmen.
+
+Webseiten mit Rezeptdaten (schema.org/Recipe) werden ohne KI gelesen. Für Fotos und
+freien Text fragt die App den KI-Dienst, der in Home Assistant eingerichtet ist (AI Task).
+"""
+import gzip
+import http.client
+import io
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import time
+import urllib.error
+import urllib.request
+from html import unescape
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+HA_API = os.environ.get("HA_API", "http://supervisor/core/api")
+TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+MEDIA = Path(os.environ.get("MEDIA_DIR", "/media"))
+FOLDER = "kochbuch-import"
+PROMPT = (Path(__file__).parent / "rezept-auftrag.txt").read_text("utf-8")
+MAX_PAGE = 6 * 1024 * 1024
+MAX_TEXT = 40_000
+
+
+class ImportFailed(Exception):
+    pass
+
+
+# --- Webseiten holen ------------------------------------------------------
+def public_address(host, port):
+    """Nur Adressen im Internet: die App soll niemandem Geräte im Heimnetz öffnen."""
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise ImportFailed("Diese Webseite wurde nicht gefunden.") from None
+    for *_, address in found:
+        ip = ipaddress.ip_address(address[0].split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            raise ImportFailed("Diese Adresse liegt nicht im Internet.")
+    return [address for *_, address in found]
+
+
+def connect(host, port):
+    error = None
+    for address in public_address(host, port):
+        try:
+            return socket.create_connection(address[:2], timeout=15)
+        except OSError as err:
+            error = err
+    raise error or OSError("keine Adresse")
+
+
+def fetch(url, limit):
+    """Lädt eine Seite und prüft bei jeder Weiterleitung erneut die Zieladresse."""
+    for _ in range(6):
+        parts = urlsplit(url)
+        try:
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            port = 0
+        if parts.scheme not in ("http", "https") or not parts.hostname or port not in (80, 443):
+            raise ImportFailed("Das ist keine gültige Webadresse.")
+        con = http.client.HTTPConnection(parts.hostname, port, timeout=20)
+        try:
+            con.sock = connect(parts.hostname, port)
+            if parts.scheme == "https":
+                con.sock = ssl.create_default_context().wrap_socket(
+                    con.sock, server_hostname=parts.hostname)
+            target = re.sub(r"[^\x21-\x7e]", lambda m: "".join(f"%{b:02X}" for b in m[0].encode()),
+                            (parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+            con.request("GET", target, headers={
+                "Host": parts.hostname, "User-Agent": "Mozilla/5.0 (compatible; Kochbuch)",
+                "Accept": "text/html,image/jpeg,image/png,image/webp;q=0.9,*/*;q=0.5",
+                "Accept-Language": "de,en;q=0.5", "Accept-Encoding": "gzip"})
+            res = con.getresponse()
+            if res.status in (301, 302, 303, 307, 308) and res.getheader("Location"):
+                url = urljoin(url, res.getheader("Location"))
+                continue
+            if res.status != 200:
+                raise ImportFailed(f"Die Webseite lässt sich nicht automatisch lesen (Fehler {res.status}). "
+                                   "Kopiere den Rezepttext hier hinein oder nimm einen Screenshot.")
+            data = res.read(limit + 1)
+            if len(data) > limit:
+                raise ImportFailed("Diese Seite ist zu groß.")
+            if res.getheader("Content-Encoding") == "gzip":
+                with gzip.GzipFile(fileobj=io.BytesIO(data)) as packed:
+                    data = packed.read(limit * 4)
+            return data, res.headers.get_content_charset() or "utf-8", url
+        except (OSError, http.client.HTTPException, EOFError):
+            raise ImportFailed("Die Webseite antwortet nicht.") from None
+        finally:
+            con.close()
+    raise ImportFailed("Die Webseite leitet zu oft weiter.")
+
+
+# --- Rezeptdaten auf Webseiten (schema.org) --------------------------------
+def plain(value):
+    value = re.sub(r"<(br|/p|/li)\b[^>]*>", "\n", str(value or ""), flags=re.I)
+    value = unescape(unescape(re.sub(r"<[^>]+>", " ", value))).replace("\xa0", " ")
+    return "\n".join(filter(None, (re.sub(r"[ \t]+", " ", line).strip() for line in value.split("\n"))))
+
+
+def one_line(value):
+    return plain(value).replace("\n", " ")
+
+
+def as_list(value):
+    return value if isinstance(value, list) else [] if value in (None, "") else [value]
+
+
+def find_recipe(node, depth=0):
+    if depth > 8:
+        return None
+    if isinstance(node, dict):
+        if any(str(t).split("/")[-1] == "Recipe" for t in as_list(node.get("@type"))):
+            return node
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)) and (hit := find_recipe(item, depth + 1)):
+                return hit
+    return None
+
+
+def minutes(value):
+    m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:[\d.]+S)?)?", str(value or "").strip())
+    return int(m[1] or 0) * 1440 + int(m[2] or 0) * 60 + int(m[3] or 0) if m else 0
+
+
+def steps(value):
+    out = []
+    for item in as_list(value):
+        if isinstance(item, dict):
+            if item.get("itemListElement"):
+                out += steps(item["itemListElement"])
+            else:
+                out.append(one_line(item.get("text") or item.get("name")))
+        else:
+            out += plain(item).split("\n")
+    return [s for s in out if s]
+
+
+def image_url(value):
+    for item in as_list(value):
+        item = item.get("url") or item.get("contentUrl") if isinstance(item, dict) else item
+        if isinstance(item, list):
+            item = item[0] if item else None
+        if isinstance(item, str) and item:
+            return item
+    return ""
+
+
+def from_page(html, url):
+    """Gibt (Rezept, Bildadresse) zurück oder None, wenn die Seite keine Rezeptdaten hat."""
+    for block in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", html, re.S | re.I):
+        try:
+            data = find_recipe(json.loads(block.strip().removeprefix("<!--").removesuffix("-->"), strict=False))
+        except (ValueError, RecursionError):
+            continue
+        if not data:
+            continue
+        ingredients = [one_line(i) for i in as_list(data.get("recipeIngredient") or data.get("ingredients"))]
+        method = steps(data.get("recipeInstructions"))
+        if not ingredients and not method:
+            continue
+        serves = " ".join(one_line(y) for y in as_list(data.get("recipeYield"))[-1:])
+        count = re.search(r"\d+", serves)
+        unit = re.sub(r"[\d.,\-–]+", "", serves).strip()
+        prep, cook, total = (minutes(data.get(k)) for k in ("prepTime", "cookTime", "totalTime"))
+        image = image_url(data.get("image"))
+        return {
+            "title": one_line(data.get("name")) or "Neues Rezept",
+            "intro": one_line(data.get("description"))[:300],
+            "servings": int(count[0][:3]) if count else 4,
+            "unit": unit if 0 < len(unit) <= 20 and "serving" not in unit.lower() else "Portionen",
+            "prep": prep, "cook": cook or max(0, total - prep),
+            "ingredients": "\n".join(filter(None, ingredients)),
+            "steps": "\n".join(method),
+            "notes": f"Quelle: {url}",
+        }, urljoin(url, image) if image else ""
+    return None
+
+
+def readable(html):
+    html = re.sub(r"<(script|style|noscript|svg|nav|footer|header)\b.*?</\1>", " ", html, flags=re.S | re.I)
+    return plain(re.sub(r"<(/?(div|h\d|tr|section|ul|ol|li|p))\b[^>]*>", "\n", html, flags=re.I))
+
+
+# --- KI-Dienst von Home Assistant -------------------------------------------
+def home_assistant(method, path, body=None, timeout=20):
+    request = urllib.request.Request(
+        f"{HA_API}/{path}", method=method, data=json.dumps(body).encode() if body else None,
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as res:
+        return json.load(res)
+
+
+def ai_entities():
+    """KI-Dienste, die Daten erzeugen (1) und Bilder als Anhang lesen können (2)."""
+    if not TOKEN:
+        return []
+    try:
+        states = home_assistant("GET", "states")
+    except (OSError, ValueError):
+        return []
+    return [s["entity_id"] for s in states if s["entity_id"].startswith("ai_task.")
+            and s.get("state") != "unavailable"
+            and s.get("attributes", {}).get("supported_features", 0) & 3 == 3]
+
+
+def field(description, selector=None):
+    return {"description": description, "required": True, "selector": selector or {"text": {}}}
+
+
+STRUCTURE = {
+    "gefunden": field("true, wenn ein Gericht oder Rezept erkannt wurde", {"boolean": {}}),
+    "nur_gericht": field("true, wenn das Bild nur ein fertiges Gericht ohne Rezepttext zeigt", {"boolean": {}}),
+    "titel": field("Name des Gerichts"),
+    "kurztext": field("Ein sachlicher Satz oder leer"),
+    "portionen": field("Anzahl", {"number": {"min": 1, "max": 200}}),
+    "einheit": field("Portionen, Stück, Gläser"),
+    "vorbereiten": field("Minuten Vorbereitung", {"number": {"min": 0, "max": 10080}}),
+    "kochen": field("Minuten Kochen oder Backen", {"number": {"min": 0, "max": 10080}}),
+    "aufwand": field("einfach, mittel oder anspruchsvoll"),
+    "kategorien": field("Mit Komma getrennt"),
+    "zutaten": field("Eine Zutat pro Zeile, Menge zuerst", {"text": {"multiline": True}}),
+    "schritte": field("Ein Schritt pro Zeile", {"text": {"multiline": True}}),
+    "notizen": field("Tipps aus dem Material oder leer", {"text": {"multiline": True}}),
+}
+
+
+def ask_ai(images=(), text=""):
+    entities = ai_entities()
+    if not entities:
+        raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet, der Bilder lesen kann.")
+    call = {"task_name": "Kochbuch Rezept lesen", "structure": STRUCTURE,
+            "instructions": PROMPT + (f"\nMaterial:\n<material>\n{text[:MAX_TEXT]}\n</material>" if text else "")}
+    # Bei mehreren Diensten gilt die Auswahl unter Einstellungen > System > KI.
+    if len(entities) == 1:
+        call["entity_id"] = entities[0]
+    copies = []
+    try:
+        if images:
+            (MEDIA / FOLDER).mkdir(parents=True, exist_ok=True)
+            for source in images:
+                copies.append(MEDIA / FOLDER / f"{secrets.token_hex(12)}{source.suffix}")
+                shutil.copyfile(source, copies[-1])
+            kinds = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+            call["attachments"] = [{
+                "media_content_id": f"media-source://media_source/local/{FOLDER}/{c.name}",
+                "media_content_type": kinds[c.suffix]} for c in copies]
+        answer = home_assistant("POST", "services/ai_task/generate_data?return_response", call, 180)
+    except urllib.error.HTTPError as err:
+        print("KI-FEHLER", err.code, err.read(600).decode("utf-8", "replace"), flush=True)
+        raise ImportFailed("Der KI-Dienst hat die Anfrage abgelehnt. Der Grund steht in Home Assistant unter "
+                           "Einstellungen > System > Protokolle.") from None
+    except (OSError, ValueError) as err:
+        print("KI-FEHLER", repr(err), flush=True)
+        raise ImportFailed("Der KI-Dienst hat nicht rechtzeitig geantwortet. Versuche es noch einmal.") from None
+    finally:
+        for copy in copies:
+            copy.unlink(missing_ok=True)
+    data = (answer.get("service_response") or {}).get("data") if isinstance(answer, dict) else None
+    if isinstance(data, str):
+        try:
+            data = json.loads(re.sub(r"^```\w*|```$", "", data.strip()))
+        except ValueError:
+            data = None
+    if not isinstance(data, dict):
+        raise ImportFailed("Die Antwort des KI-Dienstes war nicht lesbar. Versuche es noch einmal.")
+    if data.get("gefunden") is False or not (data.get("zutaten") or data.get("schritte")):
+        raise ImportFailed("Darin ist kein Gericht oder Rezept zu erkennen.")
+    return from_ai(data)
+
+
+def from_ai(data):
+    def lines(key):
+        value = data.get(key)
+        return "\n".join(map(str, value)) if isinstance(value, list) else str(value or "")
+    dish = data.get("nur_gericht") is True
+    notes = lines("notizen")
+    if dish:
+        notes = "\n".join(filter(None, ["Vorschlag anhand eines Fotos. Zutaten und Mengen sind geschätzt.", notes]))
+    return {
+        "title": lines("titel") or "Neues Rezept", "intro": lines("kurztext"),
+        "servings": data.get("portionen"), "unit": lines("einheit"),
+        "prep": data.get("vorbereiten"), "cook": data.get("kochen"),
+        "difficulty": lines("aufwand").strip().lower(),
+        "categories": [c.strip() for c in re.split(r"[,\n]", lines("kategorien")) if c.strip()][:3],
+        "ingredients": lines("zutaten"), "steps": lines("schritte"), "notes": notes,
+    }, dish
+
+
+def tidy():
+    """Räumt Fotos weg, die nach einem Abbruch im Medienordner liegen geblieben sind."""
+    for file in (MEDIA / FOLDER).glob("*"):
+        if time.time() - file.stat().st_mtime > 3600:
+            file.unlink(missing_ok=True)
