@@ -886,11 +886,19 @@ function paintLists(s) {
 }
 
 let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
+const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
+      <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
       <div id="lists"></div><div id="house"></div></main>`);
+  $$('[data-look]').forEach(b => b.onclick = () => {
+    const look = b.dataset.look;
+    store.set('look', look || null);
+    if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
+    $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
   pickList();
   if (!api.access) return;
   if (access) paintHouse(access);

@@ -136,7 +136,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .f{display:block;margin-top:20px}.f>span,legend{display:block;font-weight:650;margin-bottom:6px;padding:0}
 .f small,.hint{display:block;color:var(--soft);font-size:14.5px;margin-top:6px}
 .f input,.f textarea,.f select{width:100%;border:2px solid transparent;border-radius:16px;background:var(--field);padding:12px 15px;min-height:50px;font-size:17px;line-height:1.5}
-.plainbox select{background:var(--bg)}
+.plainbox select,.plainbox .chip[aria-pressed=false]{background:var(--bg)}
 .f textarea{resize:vertical;field-sizing:content}
 .f input:focus,.f textarea:focus,.f select:focus{outline:0;box-shadow:none;border-color:var(--brand-ink)}
 .f.big input{font:700 24px/1.3 var(--head)}
@@ -268,3 +268,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .extra .num{margin-top:12px}.extra .acts{margin:18px 0}.extra .btn:disabled{opacity:.4}
 .tabs[hidden]{display:none}
 .buy .sending label>span:last-child{opacity:.55}
+.plainbox .chips{margin:12px 0}

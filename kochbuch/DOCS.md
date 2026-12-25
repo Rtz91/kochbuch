@@ -54,6 +54,10 @@ Was du im Kochbuch änderst, geht sofort an Apple. In der Gegenrichtung fragt Ho
 
 Unter **Woche** verteilst du Gerichte auf Tage. **Einkaufsliste daraus machen** fasst gleiche Zutaten aller Gerichte zusammen, die in der Woche noch kommen.
 
+## Aussehen
+
+Unter **Mehr > Aussehen** wählst du **Automatisch**, **Hell** oder **Dunkel**. Die Wahl gilt nur auf dem Gerät, auf dem du sie triffst.
+
 ## Papierkorb
 
 Gelöschte Rezepte liegen 30 Tage unter **Mehr > Papierkorb**.
