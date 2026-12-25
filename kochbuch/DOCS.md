@@ -32,7 +32,9 @@ Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, W
 
 ## Einkaufsliste
 
-**Auf die Einkaufsliste** in einem Rezept schickt die Zutaten an eine To-do-Liste in Home Assistant, passend zur gewählten Portionszahl. Unter **Einkauf** siehst du die Liste, hakst ab und ergänzt eigene Einträge. Gibt es mehrere Listen, wählst du dort einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
+**Auf die Einkaufsliste** in einem Rezept schickt die Zutaten an eine To-do-Liste in Home Assistant, passend zur gewählten Portionszahl. Was schon auf der Liste steht, wird ergänzt statt doppelt eingetragen. Unter **Einkauf** siehst du die Liste nach Supermarkt-Abteilungen sortiert, hakst ab und trägst Eigenes ein, zum Beispiel „2 l Milch“. Mit dem Stift änderst du Name, Menge und Abteilung, die Abteilung merkt sich das Kochbuch. Unter **Vorräte festlegen** steht, was ihr immer da habt. Was ihr öfter eintragt, erscheint als Vorschlag unter **Oft gekauft**.
+
+ Gibt es mehrere Listen, wählst du unter **Mehr** einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
 
 ## Wochenplan
 

@@ -38,7 +38,7 @@ def pick(found, chosen):
 def current(chosen):
     entry = pick(lists(), chosen)
     if not entry:
-        raise ApiError(409, "Wähle zuerst unter Einkauf eine Liste aus.")
+        raise ApiError(409, "Wähle zuerst unter Mehr eine Liste aus.")
     return entry
 
 
@@ -61,6 +61,7 @@ def overview(chosen):
         items = [{"uid": r.get("uid") or r["summary"], "text": r["summary"], "done": r.get("status") == "completed"}
                  for r in rows if r.get("summary")]
     return {"lists": [{"id": e["id"], "name": e["name"]} for e in found], "list": entry and entry["id"],
+            # Umbenennen und Abhaken sind in Home Assistant dieselbe Fähigkeit.
             "canTick": bool(entry and entry["features"] & UPDATE),
             "canClear": bool(entry and entry["features"] & DELETE), "items": items}
 
@@ -69,15 +70,26 @@ def add(chosen, items):
     entry = current(chosen)
     for done, item in enumerate(items):
         try:
-            call("add_item", entry, item=item)
+            if item["uid"]:
+                call("update_item", entry, item=item["uid"], rename=item["text"])
+            else:
+                call("add_item", entry, item=item["text"])
         except ApiError as err:
             raise ApiError(502, f"Nur {done} von {len(items)} Zutaten sind auf der Liste angekommen. Versuche es noch einmal."
                            if done else str(err), added=done) from None
-    return len(items)
+        yield item
 
 
 def tick(chosen, uid, done):
     call("update_item", current(chosen), item=uid, status="completed" if done else "needs_action")
+
+
+def rename(chosen, uid, name):
+    call("update_item", current(chosen), item=uid, rename=name)
+
+
+def remove(chosen, uid):
+    call("remove_item", current(chosen), item=[uid])
 
 
 def clear(chosen):

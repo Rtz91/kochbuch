@@ -67,6 +67,10 @@ const serverApi = {
   planRemove(id) { return this.call('DELETE', `api/plan/${id}`); },
   shopping() { return this.call('GET', 'api/shopping'); },
   shoppingAdd(items) { return this.call('POST', 'api/shopping', { items }); },
+  shoppingRename(uid, text) { return this.call('PATCH', 'api/shopping', { uid, text }); },
+  shoppingRemove(uid) { return this.call('DELETE', 'api/shopping', { uid }); },
+  shoppingStaples(staples) { return this.call('PUT', 'api/shopping/staples', { staples }); },
+  shoppingAisle(key, aisle) { return this.call('PUT', 'api/shopping/aisle', { key, aisle }); },
   shoppingTick(uid, done) { return this.call('PATCH', 'api/shopping', { uid, done }); },
   shoppingClear() { return this.call('DELETE', 'api/shopping/done'); },
   shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
@@ -495,41 +499,116 @@ function week(start) {
 
 /* ---------- Einkaufen ---------- */
 const METRIC = { kg: ['g', 1000], Gramm: ['g', 1], l: ['ml', 1000], Liter: ['ml', 1000], dl: ['ml', 100], cl: ['ml', 10], 'Stk.': ['Stück', 1], Stk: ['Stück', 1], Pck: ['Pck.', 1], 'Pkg.': ['Pck.', 1], Päckchen: ['Pck.', 1], Packung: ['Pck.', 1], Packungen: ['Pck.', 1], Msp: ['Msp.', 1], Messerspitze: ['Msp.', 1] };
-const AT_HOME = /^(etwas |kaltes |lauwarmes |warmes |heisses |kochendes )?(salz|pfeffer|wasser)\b/;
 const LOOKS = /^((weich|kalt|reif|lauwarm|zimmerwarm|gross|klein|mittelgross)(e|er|es|en)? )+/;   // beim Einkaufen egal
 const sameWord = w => /^ei(er)?$/.test(w) ? 'ei' : w.length > 3 ? w.replace(/(en|n|e)$/, '') : w;
+
+const keyOf = name => plain(name).replace(LOOKS, '').split(/[^a-z0-9]+/).filter(Boolean).map(sameWord).join(' ') || name;
+const upper = name => name[0].toUpperCase() + name.slice(1);
+
+function addPart(parts, unit, n) {
+  if (METRIC[unit]) { n *= METRIC[unit][1]; unit = METRIC[unit][0]; }
+  unit = Object.keys(PLURAL).find(k => PLURAL[k] === unit) || unit;
+  parts.set(unit, (parts.get(unit) || 0) + n);
+}
+const partsText = parts => [...parts].map(([unit, n]) => {
+  if (unit !== 'g' && unit !== 'ml') n = Math.ceil(n * (unit ? 2 : 1) - .01) / (unit ? 2 : 1);   // halbe Eier kann man nicht kaufen
+  const big = { g: 'kg', ml: 'l' }[unit];
+  return amount(big && n >= 1000 ? { a: n / 1000, unit: big } : { a: n, unit }, 1);
+}).join(' + ');
+const entryText = (name, amount) => name + (amount ? ` (${amount})` : '');
+
+// Liest einen Eintrag der Liste: "Mehl (500 g)" aus dem Kochbuch oder "500 g Mehl" von Hand.
+function readEntry(text) {
+  text = text.trim();
+  const parts = new Map(), split = text.match(/^(.*\S)\s*\(([^()]*)\)$/);
+  if (split) {
+    const inside = split[2].split(' + ').map(x => parseIngredients(`${x} x`)[0]);
+    if (inside.every(i => i?.a != null && i.b == null && i.name === 'x')) {
+      inside.forEach(i => addPart(parts, i.unit, i.a));
+      return { name: split[1], key: keyOf(split[1]), parts, amount: split[2] };
+    }
+    return { name: split[1], key: keyOf(split[1]), parts, amount: split[2], loose: true };
+  }
+  const it = parseIngredients(text)[0];
+  if (it?.a == null) return { name: text, key: keyOf(text), parts, amount: '' };
+  addPart(parts, it.unit, Math.max(it.a, it.b ?? 0));
+  return { name: it.name, key: keyOf(it.name), parts, amount: partsText(parts) };
+}
 
 // Fasst gleiche Zutaten aus mehreren Rezepten zusammen: 200 g Mehl und 1 kg Mehl werden 1,2 kg Mehl.
 function shoppingItems(entries) {
   const all = new Map();
   for (const { r, factor } of entries) for (const it of parseIngredients(r.ingredients)) {
     if (it.head) continue;
-    const name = it.name.split(/,\s/)[0].replace(/\s*\([^)]*\)?$/, '').trim() || it.name, key = plain(name).replace(LOOKS, '').split(/[^a-z0-9]+/).filter(Boolean).map(sameWord).join(' ') || name;
-    if (!all.has(key)) all.set(key, { name: name[0].toUpperCase() + name.slice(1), parts: new Map(), from: new Set(), home: AT_HOME.test(plain(name)) });
+    const name = it.name.split(/,\s/)[0].replace(/\s*\([^)]*\)?$/, '').trim() || it.name, key = keyOf(name);
+    if (!all.has(key)) all.set(key, { key, name: upper(name), parts: new Map(), from: new Set() });
     const item = all.get(key);
-    if (name.length < item.name.length) item.name = name[0].toUpperCase() + name.slice(1);
+    if (name.length < item.name.length) item.name = upper(name);
     item.from.add(r.title);
-    if (it.a == null) continue;
-    let { unit } = it, n = Math.max(it.a, it.b ?? 0) * factor;
-    if (METRIC[unit]) { n *= METRIC[unit][1]; unit = METRIC[unit][0]; }
-    unit = Object.keys(PLURAL).find(k => PLURAL[k] === unit) || unit;
-    item.parts.set(unit, (item.parts.get(unit) || 0) + n);
+    if (it.a != null) addPart(item.parts, it.unit, Math.max(it.a, it.b ?? 0) * factor);
   }
-  return [...all.values()].map(item => {
-    const parts = [...item.parts].map(([unit, n]) => {
-      if (unit !== 'g' && unit !== 'ml') n = Math.ceil(n * (unit ? 2 : 1) - .01) / (unit ? 2 : 1);   // halbe Eier kann man nicht kaufen
-      const big = { g: 'kg', ml: 'l' }[unit];
-      return amount(big && n >= 1000 ? { a: n / 1000, unit: big } : { a: n, unit }, 1);
-    });
-    return { ...item, amount: parts.join(' + '), text: item.name + (parts.length ? ` (${parts.join(' + ')})` : '') };
-  });
+  return [...all.values()].map(item => ({ ...item, amount: partsText(item.parts) }));
 }
 
-function choose(entries, title, back) {
-  const items = shoppingItems(entries), many = entries.length > 1;
+// Vorräte wie "Salz" treffen auch "Salz und Pfeffer" und "lauwarmes Wasser", aber nicht "Salzgurken".
+function inStock(key, staples) {
+  const have = staples.map(keyOf), parts = key.split(/ (?:und|oder) /).map(p => p.replace(/^(etwas|heiss(es)?|kochendes|warmes|kaltes|frisch\w*) /, ''));
+  return parts.every(p => have.includes(p));
+}
+
+// Schickt Zutaten auf die Liste. Was dort noch offen steht, wird ergänzt statt doppelt eingetragen.
+async function sendToList(items) {
+  const now = await api.shopping();
+  const ops = items.map(it => {
+    const op = { key: it.key, name: it.name, text: entryText(it.name, it.amount) };
+    const old = now.canTick && now.items.find(o => !o.done && readEntry(o.text).key === it.key);
+    if (!old) return op;
+    const was = readEntry(old.text);
+    if (was.loose) return it.amount ? op : { ...op, uid: old.uid, text: old.text };
+    it.parts.forEach((n, unit) => addPart(was.parts, unit, n));
+    return { ...op, uid: old.uid, text: entryText(was.name, partsText(was.parts)) };
+  });
+  await api.shoppingAdd(ops);
+  return ops.filter(o => o.uid).length;
+}
+
+/* Abteilungen in der Reihenfolge, in der man sie in vielen Supermärkten abläuft. */
+const AISLES = {
+  'Obst & Gemüse': 'apfel birne banane orange mandarine zitrone limette traube beere erdbeere himbeere heidelbeere kirsche pfirsich nektarine aprikose pflaume melone ananas mango kiwi avocado granatapfel tomate gurke paprika zucchini aubergine kurbis kartoffel susskartoffel karotte mohre zwiebel schalotte knoblauch lauch porree fruhlingszwiebel sellerie brokkoli blumenkohl kohl kohlrabi rosenkohl wirsing spinat mangold salat rucola feldsalat radieschen rettich rote-bete fenchel spargel pilz champignon mais ingwer chili bohne erbse krauter petersilie basilikum schnittlauch dill koriander minze rosmarin thymian salbei suppengrun obst gemuse rhabarber feige',
+  'Brot & Backwaren': 'brot toast brotchen baguette ciabatta croissant wrap tortilla fladenbrot knackebrot zwieback laugenstange breze brezel semmel paniermehl semmelbrosel',
+  'Fleisch & Fisch': 'fleisch hackfleisch hack rind schwein hahnchen huhn pute lamm schnitzel steak filet gulasch braten wurst wurstchen bratwurst salami schinken speck mortadella leberwurst aufschnitt fisch lachs thunfischsteak forelle garnele kabeljau seelachs sardelle chorizo pancetta bacon',
+  Kühlregal: 'milch butter margarine sahne schmand quark joghurt skyr kase bergkase parmesan mozzarella feta gouda emmentaler frischkase ricotta mascarpone creme-fraiche creme ei hefe tofu buttermilch kefir pudding pizzateig blatterteig burrata gnocchi',
+  Tiefkühl: 'tiefkuhl tk eis pommes fischstabchen tiefkuhlpizza eiswurfel',
+  'Backen & Frühstück': 'mehl zucker puderzucker vanillezucker backpulver natron starke speisestarke trockenhefe kakao kuvertüre schokoladenstreusel mandel haselnuss walnuss nuss kokosraspel rosine gelatine vanille marzipan honig marmelade konfiture nutella haferflocke musli cornflakes ahornsirup sirup griess backpapier sauerteig nougat leinsamen sesam',
+  'Nudeln, Reis & Vorrat': 'nudel pasta spaghetti penne lasagneplatte lasagneblatt fusilli tagliatelle reis risotto couscous bulgur quinoa linse kichererbse kidneybohne tomatenmark passata dosentomate thunfisch konserve suppe bruhe gemusebruhe huhnerbruhe kokosmilch polenta olive kaper essiggurke gurkenglas apfelmus sauerkraut maiskolben',
+  'Gewürze, Öl & Soßen': 'salz pfeffer paprikapulver currypulver curry kreuzkummel kummel zimt muskat muskatnuss oregano lorbeer lorbeerblatt kurkuma nelke gewurz olivenol rapsol sonnenblumenol sesamol speiseol ol essig balsamico senf ketchup mayonnaise mayo sojasosse sosse pesto tabasco knoblauchpulver chilipulver chiliflocke',
+  Getränke: 'wasser mineralwasser sprudel saft apfelsaft orangensaft zitronensaft limonade cola bier wein rotwein weisswein sekt kaffee espresso tee schorle hafermilch mandelmilch sojamilch spezi',
+  'Süßes & Snacks': 'schokolade keks chips gummibarchen bonbon salzstange cracker riegel lakritz popcorn waffel praline kaugummi',
+  'Drogerie & Haushalt': 'klopapier toilettenpapier kuchenrolle taschentuch spulmittel spultab waschmittel weichspuler mullbeutel seife duschgel shampoo zahnpasta zahnburste deo windel feuchttucher schwamm alufolie frischhaltefolie gefrierbeutel batterie putzmittel reiniger creme-dusche kerze serviette katzenfutter hundefutter katzenstreu pflaster entkalker gluhbirne',
+};
+const REST = 'Sonstiges';
+const AISLE_WORDS = Object.entries(AISLES).flatMap(([aisle, words]) => words.split(' ').map(w => [sameWord(plain(w).replace('-', ' ').split(' ').pop()), aisle]));
+function aisleOf(key, own = {}) {
+  if (own[key] && (AISLES[own[key]] || own[key] === REST)) return own[key];
+  let best = REST, score = 0;
+  // Im Deutschen entscheidet das Wortende: Tomatenmark steht nicht beim Gemüse, Kartoffelchips auch nicht.
+  key.split(' ').forEach((word, i) => AISLE_WORDS.forEach(([w, aisle]) => {
+    const fits = word === w ? 200 : w.length < 4 ? 0 : word.endsWith(w) ? 100 : word.startsWith(w) ? 1 : 0;
+    if (fits && fits + w.length - i / 100 > score) { best = aisle; score = fits + w.length - i / 100; }
+  }));
+  return best;
+}
+
+async function choose(entries, title, back) {
+  const place = location.hash;
+  let staples = ['Salz', 'Pfeffer', 'Wasser'];
+  // Ohne Verbindung zur Liste geht das Auswählen trotzdem, der Fehler kommt dann beim Hinzufügen.
+  try { shopping = await api.shopping(); staples = shopping.staples; } catch { /* siehe oben */ }
+  if (location.hash !== place || locked) return;
+  const items = shoppingItems(entries).map(it => ({ ...it, home: inStock(it.key, staples) })), many = entries.length > 1;
   app.innerHTML = `
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Auf die Einkaufsliste</h1></div></header>
-    <main class="edit"><p class="lead">${esc(title)}</p><p class="hint">Tippe an, was ihr noch zu Hause habt.</p>
+    <main class="edit"><p class="lead">${esc(title)}</p><p class="hint">Tippe an, was ihr noch zu Hause habt. ${items.some(i => i.home) ? 'Eure Vorräte sind schon abgewählt.' : ''}</p>
       <ul class="buy">${items.map((it, i) => `<li><label><input type="checkbox" data-buy="${i}" ${it.home ? '' : 'checked'}><span class="tickbox"></span><span><b>${esc(it.name)}</b>${it.amount ? ` ${esc(it.amount)}` : ''}${many ? `<small>${esc([...it.from].join(', '))}</small>` : ''}</span></label></li>`).join('')}</ul>
       <div class="stick"><button class="btn main wide" id="put"></button></div></main>`;
   const chosen = () => $$('[data-buy]:checked').map(b => b);
@@ -541,14 +620,14 @@ function choose(entries, title, back) {
     const boxes = chosen();
     $('#put').disabled = true; $('#put').textContent = 'Wird übertragen …';
     try {
-      await api.shoppingAdd(boxes.map(b => items[b.dataset.buy].text));
+      const joined = await sendToList(boxes.map(b => items[b.dataset.buy]));
       goBack(back);
-      toast(`${boxes.length} ${boxes.length === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste`, 'Ansehen', () => go('einkauf'));
+      toast(`${boxes.length} ${boxes.length === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste${joined ? `, ${joined} davon ergänzt` : ''}`, 'Ansehen', () => go('einkauf'));
     } catch (err) {
       // Was schon angekommen ist, soll beim zweiten Versuch nicht doppelt auf die Liste.
       boxes.slice(0, err.data?.added || 0).forEach(b => { b.checked = false; });
       if ($('#put')) paint();
-      if (err.status === 409) toast(err.message, 'Auswählen', () => go('einkauf')); else toast(err.message);
+      if (err.status === 409) toast(err.message, 'Auswählen', () => go('mehr')); else toast(err.message);
     }
   };
 }
@@ -566,33 +645,98 @@ async function loadShop() {
 }
 function paintShop() {
   const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
-  const row = i => `<li><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span>${esc(i.text)}</span></label></li>`;
+  const row = i => {
+    const e = readEntry(i.text);
+    return `<li><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span><b>${esc(e.name)}</b>${e.amount ? ` ${esc(e.amount)}` : ''}</span></label>${!i.done && s.canTick ? `<button class="link" data-change="${esc(i.uid)}" aria-label="${esc(e.name)} ändern">${icon('pen')}</button>` : ''}</li>`;
+  };
+  const groups = new Map([...Object.keys(AISLES), REST].map(a => [a, []]));
+  open.forEach(i => groups.get(aisleOf(readEntry(i.text).key, s.aisles)).push(i));
+  const there = new Set(open.map(i => readEntry(i.text).key));
+  const often = s.often.filter(o => !there.has(o.key) && !inStock(o.key, s.staples)).slice(0, 10);
   $('#shop').innerHTML = `
-    ${s.lists.length > 1 ? `<label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
+${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Home Assistant gibt es mehrere Listen. Wähle einmal aus, welche ihr zum Einkaufen benutzt.</p><a class="btn main" href="#mehr">Liste auswählen</a></div>' : ''}
     ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
-    ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="200" placeholder="Etwas hinzufügen"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
-      ${open.length ? `<ul class="buy live">${open.map(row).join('')}</ul>` : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
-      ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}` : ''}`;
+    ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="150" placeholder="Zum Beispiel: 2 l Milch"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
+      ${often.length ? `<h2 class="aisle">Oft gekauft</h2><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
+      ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
+      ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
+      <button class="btn wide" id="stock">Vorräte festlegen</button>` : ''}`;
   if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
   const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
-  if ($('#f-list')) $('#f-list').onchange = e => { if (e.target.value) act(() => api.shoppingList(e.target.value)); };
-  if ($('#additem')) $('#additem').onsubmit = e => { e.preventDefault(); const text = $('#f-item').value.trim(); if (!text) return; $('#f-item').value = ''; act(() => api.shoppingAdd([text])); };
+  const add = item => act(async () => { if (await sendToList([item])) toast(item.amount ? `${item.name} ergänzt` : `${item.name} steht schon auf der Liste`); });
+  if ($('#additem')) $('#additem').onsubmit = e => {
+    e.preventDefault();
+    const text = $('#f-item').value.trim();
+    if (!text) return;
+    $('#f-item').value = '';
+    const entry = readEntry(text);
+    add({ ...entry, name: upper(entry.name) });
+  };
+  $$('[data-often]').forEach(b => b.onclick = () => { b.disabled = true; const { key, name } = often.find(o => o.key === b.dataset.often); add({ key, name, parts: new Map(), amount: '' }); });
   $$('[data-uid]').forEach(b => b.onchange = () => {
     const item = shopping.items.find(i => i.uid === b.dataset.uid);
     if (item) item.done = b.checked;
     act(() => api.shoppingTick(b.dataset.uid, b.checked)); paintShop();
   });
+  $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), act));
   if ($('#clear')) $('#clear').onclick = () => act(() => api.shoppingClear());
+  if ($('#stock')) $('#stock').onclick = () => stock(act);
+}
+
+async function changeItem(item, act) {
+  const e = readEntry(item.text), aisle = aisleOf(e.key, shopping.aisles);
+  const done = await sheet(`<h2>Eintrag ändern</h2><form id="cform"><div class="two"><label class="f" for="f-cname"><span>Was</span><input id="f-cname" maxlength="120" autocomplete="off" required value="${esc(e.name)}"></label><label class="f" for="f-camount"><span>Menge</span><input id="f-camount" maxlength="40" autocomplete="off" placeholder="500 g" value="${esc(e.amount)}"></label></div>
+    <label class="f" for="f-caisle"><span>Abteilung</span><select id="f-caisle">${[...Object.keys(AISLES), REST].map(a => `<option ${a === aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+    <div class="row">${shopping.canClear ? '<button type="button" class="btn bad" id="gone">Löschen</button>' : '<button type="button" class="btn" data-close>Abbrechen</button>'}<button class="btn main">Speichern</button></div></form>`, (box, close) => {
+    $('form', box).onsubmit = ev => { ev.preventDefault(); const name = $('#f-cname').value.trim(); if (name) close({ name, amount: $('#f-camount').value.trim().replace(/[()]/g, ''), aisle: $('#f-caisle').value }); };
+    if ($('#gone')) $('#gone').onclick = () => close('weg');
+  });
+  if (done === 'weg') act(() => api.shoppingRemove(item.uid));
+  else if (done) act(async () => {
+    const text = entryText(done.name, done.amount);
+    if (text !== item.text) await api.shoppingRename(item.uid, text);
+    const key = keyOf(done.name);
+    if (done.aisle !== aisleOf(key, shopping.aisles)) await api.shoppingAisle(key, done.aisle);
+  });
+}
+
+async function stock(act) {
+  const list = [...shopping.staples];
+  const save = await sheet(`<h2>Vorräte</h2><p>Was hier steht, habt ihr immer da. Es ist beim Übernehmen aus Rezepten schon abgewählt.</p><div class="chips wrapd" id="have"></div>
+    <form class="additem" id="sform"><label class="vh" for="f-stock">Vorrat hinzufügen</label><input id="f-stock" autocomplete="off" maxlength="60" placeholder="Zum Beispiel: Mehl"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
+    <div class="row"><button class="btn" data-close>Abbrechen</button><button class="btn main" id="ok">Speichern</button></div>`, (box, close) => {
+    const paint = () => {
+      $('#have').innerHTML = list.map((x, i) => `<button class="chip" data-drop="${i}" aria-label="${esc(x)} entfernen">${esc(x)}${icon('x')}</button>`).join('') || '<p class="hint">Noch nichts eingetragen.</p>';
+      $$('[data-drop]', box).forEach(b => b.onclick = () => { list.splice(b.dataset.drop, 1); paint(); });
+    };
+    const take = () => { const x = $('#f-stock').value.trim(); if (x && !list.some(l => keyOf(l) === keyOf(x))) list.push(upper(x)); $('#f-stock').value = ''; paint(); };
+    $('form', box).onsubmit = e => { e.preventDefault(); take(); };
+    $('#ok').onclick = () => { take(); close(true); };
+    paint();
+  });
+  if (save) act(() => api.shoppingStaples(list));
 }
 // Im Laden sehen alle Handys denselben Stand.
-setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState === 'visible' && !locked) loadShop(); }, 15000);
+setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState === 'visible' && !locked && !$('#ask').open) loadShop(); }, 15000);
 
 /* ---------- Mehr, Papierkorb, Familien-PIN ---------- */
+async function pickList() {
+  let s;
+  try { s = await api.shopping(); } catch { return; }   // die Meldung dazu steht unter Einkauf
+  if (!$('#lists') || !s.lists.length) return;
+  $('#lists').innerHTML = `<section class="tip plainbox"><h2>Einkaufsliste</h2><label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label></section>`;
+  $('#f-list').onchange = async e => {
+    if (!e.target.value) return;
+    try { await api.shoppingList(e.target.value); shopping = null; toast('Liste gewählt'); } catch (err) { toast(err.message); pickList(); }
+  };
+}
+
 async function more() {
   app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
-      <div id="house"></div></main>${tabs('mehr')}`;
+      <div id="lists"></div><div id="house"></div></main>${tabs('mehr')}`;
+  pickList();
   if (!api.access) return;
   let a;
   try { a = await api.access(); } catch (err) { toast(err.message); return; }

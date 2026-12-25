@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -102,7 +102,13 @@ def setup():
                      id TEXT PRIMARY KEY, recipe TEXT NOT NULL, stars INTEGER NOT NULL,
                      text TEXT NOT NULL, created INTEGER NOT NULL)"""
             )
-            con.execute("PRAGMA user_version = 3")
+        if version < 4:
+            # Zählt, was oft auf der Einkaufsliste landet, für die Vorschläge.
+            con.execute(
+                """CREATE TABLE bought (
+                     key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, last INTEGER NOT NULL)"""
+            )
+            con.execute("PRAGMA user_version = 4")
     tidy()
 
 
@@ -222,6 +228,19 @@ def plan_entry(con, raw):
     return day, rid, title, number(raw.get("servings"), 1, 200, 4)
 
 
+# --- Einkaufen ------------------------------------------------------------------
+STAPLES = ["Salz", "Pfeffer", "Wasser"]
+
+
+def staples(value):
+    out = []
+    for item in as_strings(value):
+        item = text(item, 60)
+        if item and item.lower() not in [o.lower() for o in out]:
+            out.append(item)
+    return out[:200]
+
+
 # --- Zugang ---------------------------------------------------------------------
 def setting(con, key):
     row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
@@ -273,7 +292,8 @@ def check_pin(saved, pin, address):
 def write_backup(target):
     with session() as con:
         rows = {name: [dict(r) for r in con.execute(f"SELECT * FROM {name}")]
-                for name in ("recipes", "plan", "ratings")}
+                for name in ("recipes", "plan", "ratings", "bought")}
+        rows["settings"] = {key: setting(con, key) for key in ("staples", "aisles")}
     with zipfile.ZipFile(target, "w") as z:
         z.writestr("kochbuch.json", json.dumps({"format": 1, **rows}, ensure_ascii=False))
         for name in sorted({r["image"] for r in rows["recipes"]}):
@@ -289,8 +309,9 @@ def read_backup(source):
                 data = json.loads(f.read(256 * 1024 * 1024))
             if not isinstance(data, dict) or data.get("format") != 1:
                 raise ValueError
-            recipes, plan, rated = ([r for r in data.get(k, []) if isinstance(r, dict)]
-                                    for k in ("recipes", "plan", "ratings"))
+            recipes, plan, rated, bought = ([r for r in data.get(k, []) if isinstance(r, dict)]
+                                            for k in ("recipes", "plan", "ratings", "bought"))
+            extra = data.get("settings") if isinstance(data.get("settings"), dict) else {}
             for name in {r.get("image") for r in recipes}:
                 if isinstance(name, str) and IMAGE_NAME.fullmatch(name) and not (IMAGES / name).exists():
                     try:
@@ -346,6 +367,15 @@ def read_backup(source):
                 con.execute("INSERT OR IGNORE INTO ratings VALUES (?,?,?,?,?)",
                             (str(n.get("id"))[:40], rid, number(n.get("stars"), 0, 5, 0), text(n.get("text"), 1000),
                              number(n.get("created"), 0, now(), now())))
+        for b in bought:
+            if text(b.get("key"), 200) and text(b.get("name"), 200):
+                con.execute("INSERT OR IGNORE INTO bought VALUES (?,?,?,?)",
+                            (text(b["key"], 200), text(b["name"], 200), number(b.get("count"), 1, 10**6, 1),
+                             number(b.get("last"), 0, now(), now())))
+        if isinstance(extra.get("staples"), list) and setting(con, "staples") is None:
+            set_setting(con, "staples", staples(extra["staples"]))
+        if isinstance(extra.get("aisles"), dict) and setting(con, "aisles") is None:
+            set_setting(con, "aisles", {text(k, 200): text(v, 40) for k, v in list(extra["aisles"].items())[:2000]})
     tidy()
     return added
 
@@ -588,7 +618,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "api/shopping":
             with session() as con:
                 chosen = setting(con, "list")
-            return self.reply(200, shopping.overview(chosen))
+                saved = setting(con, "staples")
+                extra = {
+                    "staples": STAPLES if saved is None else saved,
+                    "aisles": setting(con, "aisles") or {},
+                    "often": [dict(r) for r in con.execute(
+                        "SELECT key, name FROM bought WHERE count > 1 ORDER BY count DESC, last DESC LIMIT 60")],
+                }
+            return self.reply(200, {**shopping.overview(chosen), **extra})
         if path == "api/access":
             with session() as con:
                 pin = setting(con, "pin")
@@ -755,12 +792,45 @@ class Handler(BaseHTTPRequestHandler):
             chosen = setting(con, "list")
         match route:
             case ("POST", "api", "shopping"):
-                items = [i for i in (text(i, 200) for i in as_strings(raw.get("items"))) if i][:200]
+                # Mit uid wird ein vorhandener Eintrag ergänzt, ohne uid ein neuer angelegt.
+                items = [{"uid": text(i.get("uid"), 500), "text": text(i.get("text"), 200),
+                          "key": text(i.get("key"), 200), "name": text(i.get("name"), 200)}
+                         for i in (raw.get("items") if isinstance(raw.get("items"), list) else [])[:200]
+                         if isinstance(i, dict) and text(i.get("text"), 200)]
                 if not items:
                     raise ApiError(400, "Es ist nichts ausgewählt.")
-                self.reply(200, {"added": shopping.add(chosen, items)})
+                done = 0
+                try:
+                    for done, _ in enumerate(shopping.add(chosen, items), 1):
+                        pass
+                finally:
+                    with session() as con:
+                        con.executemany(
+                            "INSERT INTO bought VALUES (?,?,1,?) ON CONFLICT(key) DO UPDATE "
+                            "SET count=count+1, last=excluded.last, name=excluded.name",
+                            [(i["key"], i["name"], now()) for i in items[:done] if i["key"] and i["name"]])
+                self.reply(200, {"added": done})
             case ("PATCH", "api", "shopping"):
-                shopping.tick(chosen, text(raw.get("uid"), 500), raw.get("done") is True)
+                uid = text(raw.get("uid"), 500)
+                if "text" in raw:
+                    if not text(raw["text"], 200):
+                        raise ApiError(400, "Der Eintrag braucht einen Namen.")
+                    shopping.rename(chosen, uid, text(raw["text"], 200))
+                else:
+                    shopping.tick(chosen, uid, raw.get("done") is True)
+                self.reply(200, {"ok": True})
+            case ("DELETE", "api", "shopping"):
+                shopping.remove(chosen, text(raw.get("uid"), 500))
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "shopping", "staples"):
+                with session() as con:
+                    set_setting(con, "staples", staples(raw.get("staples")))
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "shopping", "aisle"):
+                key, aisle = text(raw.get("key"), 200), text(raw.get("aisle"), 40)
+                if key and aisle:
+                    with session() as con:
+                        set_setting(con, "aisles", {**(setting(con, "aisles") or {}), key: aisle})
                 self.reply(200, {"ok": True})
             case ("DELETE", "api", "shopping", "done"):
                 shopping.clear(chosen)

@@ -132,6 +132,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .f{display:block;margin-top:20px}.f>span,legend{display:block;font-weight:650;margin-bottom:6px;padding:0}
 .f small,.hint{display:block;color:var(--soft);font-size:14.5px;margin-top:6px}
 .f input,.f textarea,.f select{width:100%;border:2px solid transparent;border-radius:16px;background:var(--field);padding:12px 15px;min-height:50px;font-size:17px;line-height:1.5}
+.plainbox select{background:var(--bg)}
 .f textarea{resize:vertical;field-sizing:content}
 .f input:focus,.f textarea:focus,.f select:focus{outline:0;box-shadow:none;border-color:var(--beet-ink)}
 .f.big input{font:700 24px/1.3 var(--head)}
@@ -242,3 +243,9 @@ dialog .chips{margin-top:14px}dialog .serv{margin:18px 0 0}dialog fieldset .chip
 @media print{.tabs,.rated .btn{display:none!important}}
 /* Laufende Timer sitzen unten, Hinweise weichen dann nach oben aus. */
 body:has(.timer) #toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
+
+.aisle{font-size:16px;color:var(--beet-ink);margin-top:24px}.aisle+.buy{margin-top:0}
+.live li{display:flex;align-items:center;border-bottom:1px solid var(--line)}.live label{flex:1;border:0}
+.live .link{min-width:44px;min-height:44px;color:var(--soft);display:grid;place-items:center;padding:0;flex:none}.live .link svg{width:20px;height:20px}
+.often{margin:8px calc(-1*var(--gut)) 0;padding:0 var(--gut)}.often .chip,#have .chip{gap:7px}.often svg,#have svg{width:17px;height:17px;color:var(--soft)}
+dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;margin-top:0}
