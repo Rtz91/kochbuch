@@ -787,7 +787,7 @@ function paintShop() {
   const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
   const row = i => {
     const e = readEntry(i.text);
-    return `<li${i.wait ? ' class="wait"' : ''}><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span><b>${esc(e.name)}</b>${e.amount ? ` ${esc(e.amount)}` : ''}</span></label>${!i.done && s.canTick ? `<button class="link" data-change="${esc(i.uid)}" aria-label="${esc(e.name)} ändern">${icon('pen')}</button>` : ''}</li>`;
+    return `<li${i.wait ? ' class="sending"' : ''}><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span><b>${esc(e.name)}</b>${e.amount ? ` ${esc(e.amount)}` : ''}</span></label>${!i.done && s.canTick ? `<button class="link" data-change="${esc(i.uid)}" aria-label="${esc(e.name)} ändern">${icon('pen')}</button>` : ''}</li>`;
   };
   const groups = new Map([...Object.keys(AISLES), REST].map(a => [a, []]));
   open.forEach(i => groups.get(aisleOf(readEntry(i.text).key, s.aisles)).push(i));

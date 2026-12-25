@@ -264,4 +264,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .extra summary::after{content:"";width:10px;height:10px;margin:0 8px 5px;border:solid var(--beet-ink);border-width:0 2.500px 2.500px 0;transform:rotate(45deg)}.extra[open] summary::after{transform:rotate(-135deg);margin-bottom:-5px}
 .extra .num{margin-top:12px}.extra .acts{margin:18px 0}.extra .btn:disabled{opacity:.4}
 .tabs[hidden]{display:none}
-.buy .wait label>span:last-child{opacity:.55}
+.buy .sending label>span:last-child{opacity:.55}
