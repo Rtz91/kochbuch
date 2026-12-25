@@ -1060,7 +1060,7 @@ const PIZZA = {
 };
 // Frischhefe-Richtwerte für eine Küche mit 20 bis 22 °C oder einen Kühlschrank mit 4 bis 6 °C.
 const RISE = {
-  2: { name: '2 Std.', yeast: 3, first: '90 Minuten', second: '30 Minuten' },
+  2: { name: '2 Std.', yeast: 3, first: '70 Minuten', second: '30 Minuten' },
   4: { name: '4 Std.', yeast: 1.1, first: '2 Stunden', second: '2 Stunden' },
   8: { name: '8 Std.', yeast: .45, first: '5 Stunden', second: '3 Stunden' },
   24: { name: '1 Tag kühl', yeast: .25, cold: '24 Stunden' },
@@ -1112,7 +1112,9 @@ function pizzaRecipe(p) {
       `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
     steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.', 'Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.']
       : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
-      `Salz${d.oil ? ' und Olivenöl' : ''} zugeben und 10 Minuten kneten, bis der Teig glatt und elastisch ist.`,
+      `Salz${d.oil ? ' und Olivenöl' : ''} zugeben und 5 Minuten kneten. Der Teig darf noch rau sein.`,
+      'Abgedeckt 20 Minuten ruhen lassen. In der Pause baut sich das Glutengerüst auf, und der Teig entspannt sich.',
+      'Noch einmal 5 Minuten kneten, bis der Teig glatt und elastisch ist. Er ist fertig, wenn du ein kleines Stück dünn ausziehen kannst, ohne dass es gleich reißt.',
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
         : [`Abgedeckt ${rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
       tray ? 'Den Backofen auf 230 °C vorheizen. Den Teig auf dem geölten Blech mit den Fingern flach drücken und belegen.' : 'Den Backofen mit Stein oder Blech so heiß wie möglich vorheizen. Die Kugeln von der Mitte nach außen flach drücken und belegen.',
