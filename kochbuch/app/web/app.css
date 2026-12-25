@@ -280,3 +280,9 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .slips li:not(:has(:checked)) .line{color:var(--soft);text-decoration:line-through;font-weight:500}
 .slips .unsure .line{background:light-dark(#fff1c9,#453a14)}
 #slip .stick .btn+.btn{margin-top:8px}
+[hidden]{display:none!important}
+.under{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.photo small{font-weight:500}
+.pulse{width:44px;height:44px;border-radius:50%;background:currentColor;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}

@@ -28,6 +28,7 @@ FOLDER = "kochbuch-import"
 PROMPT = (Path(__file__).parent / "rezept-auftrag.txt").read_text("utf-8")
 IDEA_PROMPT = (Path(__file__).parent / "ideen-auftrag.txt").read_text("utf-8")
 LIST_PROMPT = (Path(__file__).parent / "zettel-auftrag.txt").read_text("utf-8")
+PICTURE_PROMPT = (Path(__file__).parent / "bild-auftrag.txt").read_text("utf-8")
 IDEA_NOTE = "Vorschlag der KI, noch nicht nachgekocht."
 MAX_PAGE = 6 * 1024 * 1024
 MAX_TEXT = 40_000
@@ -207,20 +208,29 @@ def home_assistant(method, path, body=None, timeout=20):
         return json.load(res)
 
 
-def ai_entities(images=True):
-    """KI-Dienste, die Daten erzeugen (1) und Bilder als Anhang lesen können (2).
-
-    Für reinen Text reicht auch ein Dienst ohne Bilder, wenn es keinen anderen gibt."""
+def ai_services():
+    """Alle erreichbaren KI-Dienste mit dem, was sie können: 1 Daten erzeugen, 2 Bilder lesen, 4 Bilder erzeugen."""
     if not TOKEN:
-        return []
+        return {}
     try:
         states = home_assistant("GET", "states")
     except (OSError, ValueError):
-        return []
-    able = {s["entity_id"]: s.get("attributes", {}).get("supported_features", 0) for s in states
+        return {}
+    return {s["entity_id"]: s.get("attributes", {}).get("supported_features", 0) for s in states
             if s["entity_id"].startswith("ai_task.") and s.get("state") != "unavailable"}
+
+
+def ai_entities(images=True):
+    """KI-Dienste, die Daten erzeugen und Bilder als Anhang lesen können.
+
+    Für reinen Text reicht auch ein Dienst ohne Bilder, wenn es keinen anderen gibt."""
+    able = ai_services()
     seeing = [e for e, features in able.items() if features & 3 == 3]
     return seeing or ([] if images else [e for e, features in able.items() if features & 1])
+
+
+def painters():
+    return [e for e, features in ai_services().items() if features & 4]
 
 
 def field(description, selector=None):
@@ -253,6 +263,48 @@ LIST_STRUCTURE = {
 }
 
 
+def ask_service(action, call, entities):
+    """Ruft einen KI-Dienst auf und gibt seine Antwort zurück."""
+    # Bei mehreren Diensten gilt die Auswahl unter Einstellungen > System > KI. Ist dort nichts
+    # gewählt, lehnt Home Assistant ab, dann nehmen wir den ersten passenden.
+    tries = [{"entity_id": entities[0]}] if len(entities) == 1 else [{}, {"entity_id": entities[0]}]
+    try:
+        for i, target in enumerate(tries):
+            try:
+                answer = home_assistant("POST", f"services/ai_task/{action}?return_response", {**call, **target}, 180)
+                break
+            except urllib.error.HTTPError as err:
+                print("KI-FEHLER", err.code, err.read(600).decode("utf-8", "replace"), flush=True)
+                if i == len(tries) - 1:
+                    raise ImportFailed("Der KI-Dienst hat die Anfrage abgelehnt. Der Grund steht in Home Assistant "
+                                       "unter Einstellungen > System > Protokolle.") from None
+    except (OSError, ValueError) as err:
+        print("KI-FEHLER", repr(err), flush=True)
+        raise ImportFailed("Der KI-Dienst hat nicht rechtzeitig geantwortet. Versuche es noch einmal.") from None
+    answer = answer.get("service_response") if isinstance(answer, dict) else None
+    return answer if isinstance(answer, dict) else {}
+
+
+def draw(title, intro="", ingredients=""):
+    """Lässt ein Bild des Gerichts erzeugen und gibt die Bilddaten zurück."""
+    entities = painters()
+    if not entities:
+        raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet, der Bilder erzeugen kann.")
+    dish = "\n".join(filter(None, [f"Name: {title}", intro and f"Beschreibung: {intro}",
+                                   ingredients and f"Zutaten:\n{ingredients}"]))
+    answer = ask_service("generate_image", {
+        "task_name": "Kochbuch Bild", "instructions": f"{PICTURE_PROMPT}\n<gericht>\n{dish}\n</gericht>"}, entities)
+    # Home Assistant legt das Bild im Medienordner ab, den die App ohnehin sieht.
+    name = str(answer.get("media_source_id") or "").rsplit("/", 1)[-1]
+    file = MEDIA / "ai_task" / "image" / name
+    if not re.fullmatch(r"[\w-][\w.-]*", name) or not file.is_file():
+        print("KI-BILD nicht gefunden", answer.get("media_source_id"), flush=True)
+        raise ImportFailed("Das Bild wurde erzeugt, liegt aber nicht im Medienordner von Home Assistant.")
+    data = file.read_bytes()
+    file.unlink(missing_ok=True)   # Das Kochbuch hat jetzt seine eigene Kopie.
+    return data
+
+
 def generate(name, instructions, structure, images=()):
     """Stellt dem KI-Dienst eine Aufgabe und gibt die ausgefüllten Felder zurück."""
     entities = ai_entities(bool(images))
@@ -260,9 +312,6 @@ def generate(name, instructions, structure, images=()):
         raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet"
                            + (", der Bilder lesen kann." if images else "."))
     call = {"task_name": name, "structure": structure, "instructions": instructions}
-    # Bei mehreren Diensten gilt die Auswahl unter Einstellungen > System > KI.
-    if len(entities) == 1:
-        call["entity_id"] = entities[0]
     copies = []
     try:
         if images:
@@ -274,18 +323,10 @@ def generate(name, instructions, structure, images=()):
             call["attachments"] = [{
                 "media_content_id": f"media-source://media_source/local/{FOLDER}/{c.name}",
                 "media_content_type": kinds[c.suffix]} for c in copies]
-        answer = home_assistant("POST", "services/ai_task/generate_data?return_response", call, 180)
-    except urllib.error.HTTPError as err:
-        print("KI-FEHLER", err.code, err.read(600).decode("utf-8", "replace"), flush=True)
-        raise ImportFailed("Der KI-Dienst hat die Anfrage abgelehnt. Der Grund steht in Home Assistant unter "
-                           "Einstellungen > System > Protokolle.") from None
-    except (OSError, ValueError) as err:
-        print("KI-FEHLER", repr(err), flush=True)
-        raise ImportFailed("Der KI-Dienst hat nicht rechtzeitig geantwortet. Versuche es noch einmal.") from None
+        data = ask_service("generate_data", call, entities).get("data")
     finally:
         for copy in copies:
             copy.unlink(missing_ok=True)
-    data = (answer.get("service_response") or {}).get("data") if isinstance(answer, dict) else None
     if isinstance(data, str):
         try:
             data = json.loads(re.sub(r"^```\w*|```$", "", data.strip()))

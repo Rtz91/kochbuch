@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.15.1"
+VERSION = "0.16.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -433,6 +433,18 @@ def new_idea(wish, pantry):
     return {**recipe, "image": ""}
 
 
+def start_picture(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    title = text(raw.get("title"), 120)
+    if not title:
+        raise ApiError(400, "Gib dem Rezept zuerst einen Namen.")
+    return start_job(new_picture, title, text(raw.get("intro"), 300), text(raw.get("ingredients"), 4000))
+
+
+def new_picture(title, intro, ingredients):
+    return {"image": store_image(importer.draw(title, intro, ingredients))}
+
+
 def start_job(task, *args):
     with jobs_lock:
         for old in [k for k, j in jobs.items() if time.time() - j["start"] > 900]:
@@ -658,7 +670,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "api/backup":
             return self.send_backup()
         if path == "api/import":
-            return self.reply(200, {"ki": bool(importer.ai_entities()), "ideen": bool(importer.ai_entities(images=False))})
+            return self.reply(200, {"ki": bool(importer.ai_entities()), "ideen": bool(importer.ai_entities(images=False)),
+                                    "bilder": bool(importer.painters())})
         if path.startswith("api/import/"):
             with jobs_lock:
                 job = dict(jobs.get(path[11:]) or {})
@@ -693,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(202, {"job": start_import(self.json(), read_list)})
             case ("POST", "api", "ideas"):
                 self.reply(202, {"job": start_idea(self.json())})
+            case ("POST", "api", "pictures"):
+                self.reply(202, {"job": start_picture(self.json())})
             case ("POST", "api", "recipes"):
                 cleaned = clean(self.json())
                 with session() as con:

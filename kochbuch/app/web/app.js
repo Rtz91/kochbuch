@@ -95,6 +95,15 @@ const serverApi = {
   readList(material, signal) { return this.read(material, signal, 'lists'); },
   async canCook() { return (await this.call('GET', 'api/import')).ideen; },
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
+  async canDraw() { return (await this.call('GET', 'api/import')).bilder; },
+  // Die KI liefert große Bilder, deshalb werden sie wie ein eigenes Foto verkleinert.
+  async draw({ title, intro, ingredients }, signal) {
+    const made = await this.wait(await this.call('POST', 'api/pictures', { title, intro, ingredients }), signal);
+    if (!made) return null;
+    const res = await fetch(this.url(made.image));
+    if (!res.ok) throw new Error('Das neue Bild ließ sich nicht laden. Versuche es noch einmal.');
+    return this.upload(await shrink(await res.blob()));
+  },
   async wait({ job }, signal) {
     for (let misses = 0; ;) {
       await new Promise(done => setTimeout(done, 1200));
@@ -394,6 +403,21 @@ function results() {
 }
 
 /* ---------- Rezept ---------- */
+let canDraw = false;                 // zuletzt bekannt: ein KI-Dienst kann Bilder erzeugen
+const checkDraw = () => api.canDraw?.().then(ok => { canDraw = Boolean(ok); return canDraw; }).catch(() => canDraw);
+const drawing = new Set();           // Rezepte, für die gerade ein Bild entsteht
+async function drawFor(id) {
+  if (drawing.has(id)) return;
+  const show = () => { if (location.hash === `#r-${id}` && !$('#ask').open) repaint(); };
+  drawing.add(id); show();
+  toast('Das Bild entsteht. Du kannst im Kochbuch weiterblättern.');
+  try {
+    const image = await api.draw(find(id), new AbortController().signal);
+    const r = find(id);   // inzwischen kann jemand das Rezept geändert oder ein Foto gemacht haben
+    if (r && !r.image) { put(await api.save({ ...r, image })); toast(`Das Bild für ${r.title} ist fertig.`); }
+  } catch (err) { toast(err.message); } finally { drawing.delete(id); show(); }
+}
+
 function detail(r) {
   const items = parseIngredients(r.ingredients);
   const steps = stepsOf(r);
@@ -418,7 +442,7 @@ function detail(r) {
           <div class="rated"><h2>Wie war’s?</h2>${scoreOf(r) ? `<p class="score">${starred(scoreOf(r))}<b>${scoreOf(r).toLocaleString('de-DE', { maximumFractionDigits: 1 })}</b></p>` : ''}
             ${(r.ratings || []).map(x => `<div class="rating"><div>${x.stars ? starred(x.stars) : ''}<time>${new Date(x.created).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}</time>${x.text ? `<p>${esc(x.text)}</p>` : ''}</div><button class="link" data-unrate="${x.id}" aria-label="Bewertung löschen">${icon('trash')}</button></div>`).join('')}
             <button class="btn" id="rate">${icon('star')}Bewerten</button></div>
-          <div class="acts"><button class="btn" id="toplan">${icon('week')}Einplanen</button><a class="btn" href="#edit-${r.id}">${icon('pen')}Bearbeiten</a><button class="btn bad" id="del">Löschen</button></div></section>
+          <div class="acts"><button class="btn" id="toplan">${icon('week')}Einplanen</button>${!r.image && canDraw ? `<button class="btn" id="draw" ${drawing.has(r.id) ? 'disabled' : ''}>${icon('camera')}${drawing.has(r.id) ? 'Bild entsteht …' : 'Bild erzeugen'}</button>` : ''}<a class="btn" href="#edit-${r.id}">${icon('pen')}Bearbeiten</a><button class="btn bad" id="del">Löschen</button></div></section>
       </div></div></div>
     ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">Kochen starten</a>` : ''}</article>`);
 
@@ -435,6 +459,7 @@ function detail(r) {
   $('#back').onclick = () => goBack('');
   $('#rate').onclick = () => rate(r);
   $('#toplan').onclick = () => schedule(r);
+  if ($('#draw')) $('#draw').onclick = () => drawFor(r.id);
   $$('[data-unrate]').forEach(b => b.onclick = async () => {
     if (!await ask('Bewertung löschen?', 'Sie verschwindet für alle.', 'Löschen', 'Behalten', true)) return;
     try { put(await api.unrate(r.id, b.dataset.unrate)); repaint(); } catch (err) { toast(err.message); }
@@ -1572,7 +1597,8 @@ function edit(original) {
     <form class="edit" id="form" novalidate>
       ${draft ? `<div class="error" style="margin:16px 0 0"><p>${draft.imported === 'pizza' ? 'Dein Pizzateig ist fertig berechnet. Ergänze ihn, wenn du magst, und speichere ihn dann.' : draft.imported ? 'Das ist ein Vorschlag. Schau kurz drüber, vor allem über die Mengen, und speichere ihn dann.' : 'Dein letzter Entwurf ist wieder da.'}</p><button type="button" class="link" id="drop">Entwurf verwerfen</button></div>` : ''}
       <label class="photo" id="photo"></label>
-      <button type="button" class="link" id="nophoto">Foto entfernen</button>
+      <div class="under"><button type="button" class="btn" id="draw" hidden>${icon('camera')}<span></span></button><button type="button" class="link" id="nophoto">Foto entfernen</button></div>
+      <p class="hint" id="nodraw" hidden>Die KI kann hier auch ein Bild erzeugen. Dafür braucht Home Assistant einen Dienst, der das kann, zum Beispiel Google Gemini oder OpenAI.</p>
       ${field('title', 'Name', input('title', 'maxlength="120" autocomplete="off" placeholder="Wie heißt das Gericht?"'), '', 'big')}
       ${field('ingredients', 'Zutaten', area('ingredients', 6, '250 g Mehl\n3 Eier\n1/2 TL Salz'), 'Eine Zutat pro Zeile, Menge zuerst. Eine Zeile mit Doppelpunkt am Ende wird zur Überschrift, zum Beispiel „Für den Teig:“.')}
       <div class="read" id="read" hidden></div>
@@ -1592,6 +1618,7 @@ function edit(original) {
   const photo = () => {
     $('#photo').innerHTML = `${image ? `<img src="${esc(api.url(image))}" alt="Foto des Gerichts"><em>Foto ändern</em>` : `<span>${icon('camera')}Foto aufnehmen oder auswählen</span>`}<input type="file" id="f-photo" accept="image/*" aria-label="Foto auswählen">`;
     $('#nophoto').hidden = !image;
+    $('#draw').hidden = !canDraw; $('#draw span').textContent = image ? 'Neues Bild erzeugen' : 'Bild von der KI erzeugen';
     $('#f-photo').onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
@@ -1601,7 +1628,7 @@ function edit(original) {
       lock(false); photo();
     };
   };
-  const lock = (on, text) => { busy = on; for (const b of [$('#save'), $('#save-top')]) { b.disabled = on; } $('#save').textContent = on ? text : 'Speichern'; };
+  const lock = (on, text) => { busy = on; for (const b of [$('#save'), $('#save-top')]) { b.disabled = on; } $('#draw').disabled = $('#nophoto').disabled = on; $('#save').textContent = on ? text : 'Speichern'; };
   const collect = () => {
     const v = id => $(`#f-${id}`).value.trim(), n = (id, d) => { const x = Math.round(Number(v(id).replace(',', '.'))); return v(id) && Number.isFinite(x) ? x : d; };
     return { title: v('title'), intro: v('intro'), from: v('from'), categories: $$('[data-cat][aria-pressed=true]').map(b => b.dataset.cat),
@@ -1615,6 +1642,18 @@ function edit(original) {
     $('#read').innerHTML = `<span class="hint" style="margin:0">So verstehe ich die Mengen</span><ul class="ing">${items.map(it => it.head ? `<li><h3>${esc(it.head)}</h3></li>` : `<li><label><b>${esc(amount(it, 1))}</b><span>${esc(it.name)}</span></label></li>`).join('')}</ul>`;
   };
   photo(); preview();
+  checkDraw()?.then(ok => { if ($('#nodraw')) { $('#draw').hidden = !ok; $('#nodraw').hidden = ok; } });
+  $('#draw').onclick = async () => {
+    if (busy) return;
+    const { title, intro, ingredients } = collect();
+    if (!title) { toast('Gib dem Rezept zuerst einen Namen.'); $('#f-title').focus(); return; }
+    const control = running = new AbortController();
+    lock(true, 'Bild entsteht …');
+    $('#photo').innerHTML = '<span role="status"><i class="pulse"></i>Das Bild entsteht …<small>Meist dauert das unter einer Minute.</small></span>';
+    try { image = await api.draw({ title, intro, ingredients }, control.signal) || image; if (!control.signal.aborted) keep(); } catch (err) { if (!control.signal.aborted) toast(err.message); }
+    if (control.signal.aborted || !$('#form')) return;
+    lock(false); photo();
+  };
   $('#nophoto').onclick = () => { image = ''; keep(); photo(); };
   $('#f-ingredients').addEventListener('input', preview);
   $('#form').addEventListener('input', e => { if (e.target.type !== 'file') keep(); });
@@ -1706,5 +1745,6 @@ refresh().then(() => {
   fetchShopping().catch(() => {});
   api.access?.().then(a => { access ||= a; }).catch(() => {});
   api.canCook().then(ok => { noService = !ok; }).catch(() => {});
+  checkDraw();
 });
 if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

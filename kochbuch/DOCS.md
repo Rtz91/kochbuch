@@ -26,6 +26,12 @@ Tippe auf **+ Rezept**. Jeder Import öffnet einen Vorschlag, den du prüfst und
 
 Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an den gewählten Anbieter. Bei einem fertigen Gericht sind Zutaten und Mengen geschätzt.
 
+## Bilder erzeugen
+
+Fehlt ein Foto, kann die KI eins erzeugen: im Rezept über **Bild erzeugen** oder beim Bearbeiten unter dem Foto. Dafür braucht Home Assistant einen KI-Dienst, der Bilder erzeugen kann, zum Beispiel Google Gemini oder OpenAI. Anthropic kann das nicht. Bei mehreren Diensten wählst du unter **Einstellungen > System > KI** einen für die Bilderzeugung.
+
+An den Anbieter gehen Name, Kurzbeschreibung und Zutaten des Rezepts. Jedes Bild kostet beim Anbieter meist ein paar Cent. Das Bild zeigt, wie das Gericht aussehen könnte, nicht euer eigenes.
+
 ## KI-Koch
 
 Unter **KI-Koch** tippst du ein, worauf ihr Lust habt oder was zu Hause ist, und bekommst ein passendes Rezept. Du kannst es anpassen lassen, einen anderen Vorschlag holen oder es mit **Ins Kochbuch** speichern. Gespeichert wird nichts von selbst.
