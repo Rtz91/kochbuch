@@ -1470,11 +1470,52 @@ function warmth(t) {
   const [[a, x], [b, y]] = WARMTH.slice(i, i + 2);
   return x + (y - x) * (t - a) / (b - a);
 }
+/* Gehen nach Uhrzeit: p.start und p.end stehen als Ortszeit (JJJJ-MM-TTThh:mm). Zwischen den Richtwerten
+   oben wird doppelt logarithmisch gerechnet, weil Hefe bei doppelter Zeit um einen festen Anteil sinkt. */
+const HOUR = 3600_000;
+const between = (points, x) => {
+  let i = points.findIndex(([a]) => x <= a);
+  i = Math.min(points.length - 1, Math.max(1, i < 0 ? points.length : i));
+  const [[a, y], [b, z]] = [points[i - 1], points[i]];
+  return y * (x / a) ** (Math.log(z / y) / Math.log(b / a));
+};
+const points = kind => Object.entries(RISE).filter(([, r]) => Boolean(r.cold) === kind).map(([h, r]) => [Number(h), r.yeast]);
+const localTime = t => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+const lasting = h => h >= 2 ? `${Math.round(h)} Stunden` : `${Math.round(h * 12) * 5} Minuten`;
+const asleep = t => { const h = new Date(t).getHours(); return h >= 23 || h < 6; };
+function scheduled(p) {
+  const sour = Boolean(LEAVEN[p.leaven].wet), tray = p.style === 'blech', start = +new Date(p.start), end = +new Date(p.end);
+  const kneaded = start + (10 + p.phases.reduce((a, b) => a + b)) * 60_000, least = sour ? 8 : 1.5, wanted = (end - kneaded) / HOUR;
+  const problem = !(end > start) ? 'Der Teig muss nach dem Start fertig werden.'
+    : wanted < least ? `Das ist zu knapp. ${sour ? 'Mit Sauerteig braucht der Teig' : 'Der Teig braucht'} ab dem Start mindestens ${minutes(Math.ceil((least * HOUR + kneaded - start) / 300_000) * 5)}`
+    : wanted > 100 ? 'Mehr als 4 Tage hält der Teig nicht gut durch. Starte später.' : '';
+  const h = Math.min(100, Math.max(least, wanted || least)), before = sour ? 4 : 1, fridge = h - before - 3;
+  const cold = fridge >= 10, round = tray ? 'Teig formen' : 'Kugeln formen';
+  let shape = cold ? kneaded + before * HOUR : end - Math.max(.5, Math.min(6, h * .4)) * HOUR;
+  if (!cold && asleep(shape)) {   // lieber morgens früh oder abends vor dem Schlafen
+    const morning = new Date(shape), evening = new Date(shape);
+    if (morning.getHours() >= 23) morning.setDate(morning.getDate() + 1); else evening.setDate(evening.getDate() - 1);
+    morning.setHours(6, 30); evening.setHours(22, 45);
+    if (+morning <= end - 1.5 * HOUR) shape = +morning; else if (+evening >= kneaded + HOUR / 2) shape = +evening;
+  }
+  const steps = [[start, 'Teig mischen und kneten'], [shape, cold ? `${round} und in den Kühlschrank stellen` : round],
+    ...(cold ? [[end - 3 * HOUR, 'Teig aus dem Kühlschrank nehmen']] : []),
+    [end - (p.oven === 'stone' ? 30 : 45) * 60_000, `${OVENS[p.oven]} aufheizen`], [end, 'Teig ist fertig, belegen und backen']].sort((a, b) => a[0] - b[0]);
+  return { problem, steps, night: steps.some(([t]) => asleep(t)), cold: cold ? lasting(fridge) : '', first: lasting((shape - kneaded) / HOUR), second: lasting((end - shape) / HOUR),
+    long: lasting(h), yeast: between(points(cold), cold ? fridge : h), sour: Math.round(cold ? (fridge > 60 ? 15 : 20) : 20 * (8 / h) ** .8) };
+}
+const riseOf = p => p.rise === 'plan' ? scheduled(p) : { ...RISE[p.rise], sour: SOUR[p.rise], long: `${p.rise} Stunden` };
+function clock(t, full) {
+  const d = new Date(t), time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), days = Math.round((new Date(t).setHours(12, 0, 0, 0) - new Date().setHours(12, 0, 0, 0)) / 86400_000);
+  const day = d.toLocaleDateString('de-DE', full ? { weekday: 'short', day: 'numeric', month: 'numeric' } : { weekday: 'long' });
+  return `${full ? day : days === 0 ? 'Heute' : days === 1 ? 'Morgen' : day}, ${time}`;
+}
 const MAX_YEAST = 4;   // Prozent Frischhefe, mehr bringt nur Hefegeschmack
 // Empfohlener Anteil in Prozent vom Mehl, auf zwei Stellen gerundet, wie er auch angezeigt wird.
 function advised(p) {
-  if (LEAVEN[p.leaven].wet) return { share: SOUR[p.rise] };
-  const fresh = RISE[p.rise].yeast * (RISE[p.rise].cold ? 1 : 2 ** (warmth(p.temp) - warmth(21)));
+  const rise = riseOf(p);
+  if (LEAVEN[p.leaven].wet) return { share: rise.sour };
+  const fresh = rise.yeast * (rise.cold ? 1 : 2 ** (warmth(p.temp) - warmth(21)));
   return { share: Math.max(.01, Math.round(Math.min(MAX_YEAST, fresh) * (p.leaven === 'dry' ? 1 / 3 : 1) * 100) / 100), capped: fresh > MAX_YEAST };
 }
 const percent = n => `${n.toLocaleString('de-DE', { maximumFractionDigits: 2 })} %`;
@@ -1515,7 +1556,7 @@ function kneading(p, extra) {
 }
 
 function pizzaRecipe(p) {
-  const d = doughFor(p), rise = RISE[p.rise], tray = p.style === 'blech', leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
+  const d = doughFor(p), rise = riseOf(p), tray = p.style === 'blech', leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
   const shape = tray ? `Den Teig in ${p.count} ${p.count === 1 ? 'Stück' : 'Stücke'} teilen und locker rund formen.` : `Den Teig in ${p.count} ${p.count === 1 ? 'Kugel' : 'Kugeln'} zu je ${p.weight} g teilen und straff rund formen.`;
   return {
     ...EMPTY, title: PIZZA[p.style].title + (sour ? ' mit Sauerteig' : ''), categories: ['Grundrezept'], tags: ['Pizza'],
@@ -1528,7 +1569,7 @@ function pizzaRecipe(p) {
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
         : [`Abgedeckt ${p.rise === 2 ? `${Math.max(30, 90 - pauses(p))} Minuten` : rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
       ...BAKE[p.oven][p.style].slice(1)].join('\n'),
-    notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || `${p.rise} Stunden`}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}`,
+    notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || rise.long}${rise.cold ? ' im Kühlschrank' : ''}. ${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold ? '' : ` für ${p.temp} °C in der Küche`}.`}${rise.steps ? `\n\nZeitplan:\n${rise.steps.map(([t, what]) => `${clock(t, true)}: ${what}`).join('\n')}` : ''}`,
   };
 }
 
@@ -1541,11 +1582,20 @@ const release = () => { clearTimeout(holding); holding = null; };
 function pizza() {
   const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, oven: 'stone', phases: [5, 15, 8], ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
-  const p = saved && PIZZA[saved.style] && RISE[saved.rise] ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
+  const p = saved && PIZZA[saved.style] && (RISE[saved.rise] || saved.rise === 'plan') ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
   if (saved?.rounds) {   // Stand 0.11.0: gleiche Zeit für alle Runden
     p.phases = Array.from({ length: saved.rounds * 2 - 1 }, (_, i) => i % 2 ? saved.rest : saved.knead);
     p.rounds = undefined;
   }
+  const freshPlan = () => {
+    const begin = new Date(Math.ceil(Date.now() / 900_000) * 900_000);
+    if (begin.getHours() >= 21) begin.setDate(begin.getDate() + 1);
+    if (begin.getHours() >= 21 || begin.getHours() < 7) begin.setHours(10, 0);   // spät am Abend fängt kaum jemand an
+    const evening = new Date(begin);
+    evening.setDate(evening.getDate() + 1); evening.setHours(18, 0);
+    Object.assign(p, { start: localTime(begin), end: localTime(evening) });
+  };
+  if (p.rise === 'plan' && !(+new Date(p.end) > Date.now() - 6 * HOUR)) freshPlan();
   const chips = (key, list) => `<div class="chips wrapd">${list.map(([v, n]) => `<button type="button" class="chip" data-set="${key}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
   const num = (id, label, min, max, step) => `<div class="f num"><label for="p-${id}">${label}</label><div><button type="button" data-nudge="${id}" data-dir="-1" aria-label="Weniger">${icon('minus')}</button><input id="p-${id}" inputmode="decimal" autocomplete="off" data-min="${min}" data-max="${max}" data-step="${step}"><button type="button" data-nudge="${id}" data-dir="1" aria-label="Mehr">${icon('plus')}</button></div></div>`;
   mount(`
@@ -1555,7 +1605,10 @@ function pizza() {
       <fieldset><legend>Welche Pizza?</legend>${chips('style', Object.entries(PIZZA).map(([k, v]) => [k, v.name]))}</fieldset>
       <fieldset><legend>Worin backst du?</legend>${chips('oven', Object.entries(OVENS))}</fieldset>
       <fieldset><legend id="many"></legend><div class="serv"><button type="button" id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button type="button" id="more" aria-label="Mehr">${icon('plus')}</button></div></fieldset>
-      <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', Object.entries(RISE).map(([k, v]) => [k, v.name]))}<span class="hint" id="riseinfo"></span></fieldset>
+      <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', [...Object.entries(RISE).map(([k, v]) => [k, v.name]), ['plan', 'Nach Uhrzeit']])}
+        <div class="when" id="when" hidden><label class="f" for="f-start"><span>Teig ansetzen</span><input type="datetime-local" id="f-start"></label><label class="f" for="f-end"><span>Teig soll fertig sein</span><input type="datetime-local" id="f-end"></label></div>
+        <span class="hint" id="riseinfo"></span>
+        <div id="plan" hidden><ol class="times" id="times"></ol><button type="button" class="btn wide" id="remind" hidden></button></div></fieldset>
       <fieldset><legend>Womit soll er gehen?</legend>${chips('leaven', Object.entries(LEAVEN).map(([k, v]) => [k, v.name]))}</fieldset>
       <div id="warm">${num('temp', 'Temperatur in der Küche', 16, 32, 1)}</div>
       ${num('weight', 'Teig pro Stück', 100, 1500, 5)}
@@ -1596,9 +1649,20 @@ function pizza() {
     $('#many').textContent = tray ? 'Wie viele Bleche?' : 'Wie viele Pizzen?';
     $('#count').textContent = p.count; $('#less').disabled = p.count <= 1;
     $$('[data-set]').forEach(b => b.setAttribute('aria-pressed', String(p[b.dataset.set]) === b.dataset.v));
-    $$('[data-set=rise]').forEach(b => { b.disabled = sour && !SOUR[b.dataset.v]; });
-    $('#riseinfo').textContent = sour ? 'Sauerteig braucht mindestens 8 Stunden. Das Auffrischen vorher kommt noch dazu.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
-    const cold = Boolean(RISE[p.rise].cold);
+    $$('[data-set=rise]').forEach(b => { b.disabled = sour && b.dataset.v !== 'plan' && !SOUR[b.dataset.v]; });
+    const rise = riseOf(p), timed = p.rise === 'plan';
+    $('#when').hidden = !timed; $('#plan').hidden = !timed || Boolean(rise.problem);
+    $('#keep').disabled = Boolean(rise.problem);
+    $('#riseinfo').classList.toggle('bad', Boolean(rise.problem));
+    if (timed) {
+      if (document.activeElement !== $('#f-start')) $('#f-start').value = p.start;
+      if (document.activeElement !== $('#f-end')) $('#f-end').value = p.end;
+      $('#times').innerHTML = rise.steps.map(([t, what]) => `<li class="${t < Date.now() ? 'past' : ''}"><time>${clock(t)}</time><span>${esc(what)}</span></li>`).join('');
+      paintRemind(rise);
+    }
+    $('#riseinfo').textContent = rise.problem || (timed ? `${rise.cold ? `Der Teig geht ${rise.cold} im Kühlschrank.` : `Der Teig geht ${rise.long} bei Raumtemperatur.`}${rise.night ? ' Ein Schritt liegt in der Nacht. Verschiebe Start oder Ende, wenn dir das nicht passt.' : ''}${sour ? ' Das Auffrischen vom Sauerteig kommt vorher noch dazu.' : ''}`
+      : ''); if (!timed) $('#riseinfo').textContent = sour ? 'Sauerteig braucht mindestens 8 Stunden. Das Auffrischen vorher kommt noch dazu.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
+    const cold = Boolean(rise.cold);
     $('#warm').hidden = cold || sour;
     const tip = advised(p);
     $('#ownname').textContent = LEAVEN[p.leaven].part;
@@ -1615,11 +1679,46 @@ function pizza() {
     const { set, v } = b.dataset;
     if (set === 'oven') { p.oven = v; paint(); return; }
     if (set !== 'style') p.own = null;
-    if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet && !SOUR[p.rise]) p.rise = 24; }
-    else if (set === 'rise') p.rise = Number(v);
+    if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet && p.rise !== 'plan' && !SOUR[p.rise]) p.rise = 24; }
+    else if (set === 'rise') { p.rise = v === 'plan' ? v : Number(v); if (v === 'plan' && !(+new Date(p.end) > Date.now())) freshPlan(); }
     else { const { weight, water, salt, oil } = PIZZA[v]; Object.assign(p, { style: v, weight, water, salt, oil }); if (v === 'blech') p.count = Math.min(p.count, 2); }
     paint();
   });
+  for (const k of ['start', 'end']) $(`#f-${k}`).onchange = e => {
+    if (!e.target.value) { e.target.value = p[k]; return; }
+    // Wandert der Start, wandert das Ende mit, wenn es sonst nicht mehr passt.
+    const gap = new Date(p.end) - new Date(p.start);
+    p[k] = e.target.value.slice(0, 16); p.own = null;
+    if (k === 'start' && new Date(p.end) <= new Date(p.start) && gap > 0) { p.end = localTime(+new Date(p.start) + gap); $('#f-end').value = p.end; }
+    paint();
+  };
+  // Erinnerungen laufen wie Timer auf dem Server. Hier steht nur, welche zu welchem Zeitplan gehören.
+  const planKey = rise => JSON.stringify(rise.steps);
+  const paintRemind = rise => {
+    const set = store.get('kochbuch-pizza-erinnerung'), live = set && set.last > Date.now(), b = $('#remind');
+    b.hidden = !api.timerStart || rise.steps.at(-1)[0] < Date.now();
+    b.dataset.does = !live ? 'set' : set.key === planKey(rise) ? 'stop' : 'change';
+    b.innerHTML = icon('clock') + { set: 'Aufs Handy erinnern', stop: 'Erinnerungen ausschalten', change: 'Erinnerungen anpassen' }[b.dataset.does];
+  };
+  $('#remind').onclick = async () => {
+    const phone = store.get('handy'), { does } = $('#remind').dataset, rise = riseOf(p), old = store.get('kochbuch-pizza-erinnerung');
+    if (does !== 'stop' && !phone?.id) { toast('Wähle zuerst dein Handy aus.', 'Einrichten', () => { location.hash = 'mehr'; }); return; }
+    $('#remind').disabled = true;
+    const ids = [];
+    try {
+      for (const id of old?.ids || []) await api.timerStop(id);
+      store.set('kochbuch-pizza-erinnerung', null);
+      if (does !== 'stop') {
+        for (const [t, what] of rise.steps) {
+          const seconds = Math.round((t - Date.now()) / 1000);
+          if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, loud: Boolean(phone.loud) }));
+        }
+        toast(ids.length === 1 ? 'Dein Handy erinnert dich einmal.' : `Dein Handy erinnert dich ${ids.length}-mal.`);
+      } else toast('Erinnerungen ausgeschaltet');
+    } catch (err) { toast(err.message); }
+    if (ids.length) store.set('kochbuch-pizza-erinnerung', { ids, key: planKey(rise), last: rise.steps.at(-1)[0] });
+    if ($('#remind')) { $('#remind').disabled = false; paintRemind(riseOf(p)); }
+  };
   const wire = root => {
     $$('.num input', root).forEach(box => {
       const k = box.id.slice(2);

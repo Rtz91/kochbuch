@@ -26,7 +26,7 @@ import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.18.0"
+VERSION = "0.19.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -574,7 +574,7 @@ def start_timer(raw):
     if not seconds or not phone.valid(raw.get("phone")):
         raise ApiError(400, "Für diesen Timer fehlt das Handy.")
     timer = {"id": secrets.token_hex(8), "end": now() + seconds * 1000, "phone": raw["phone"],
-             "loud": raw.get("loud") is True, "label": text(raw.get("label"), 200) or "Fertig"}
+             "loud": raw.get("loud") is True, "title": text(raw.get("title"), 60) or "Timer fertig", "label": text(raw.get("label"), 200) or "Fertig"}
     with timer_wake:
         with session() as con:
             waiting = setting(con, "timers") or []
@@ -593,7 +593,7 @@ def stop_timer(tid):
 def ring(timer):
     for wait in (3, 10, 30, 0):
         try:
-            return phone.ring(timer["phone"], "Timer fertig", timer["label"], timer["loud"])
+            return phone.ring(timer["phone"], timer.get("title", "Timer fertig"), timer["label"], timer["loud"])
         except (OSError, ValueError) as err:
             print("TIMER-FEHLER", repr(err), flush=True)
             time.sleep(wait)
