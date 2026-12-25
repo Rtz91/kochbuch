@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.14.2"
+VERSION = "0.14.3"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -856,6 +856,10 @@ class Handler(BaseHTTPRequestHandler):
                 if key and aisle:
                     with session() as con:
                         set_setting(con, "aisles", {**(setting(con, "aisles") or {}), key: aisle})
+                self.reply(200, {"ok": True})
+            case ("DELETE", "api", "shopping", "often"):
+                with session() as con:
+                    con.execute("DELETE FROM bought WHERE key=?", (text(raw.get("key"), 200),))
                 self.reply(200, {"ok": True})
             case ("DELETE", "api", "shopping", "done"):
                 shopping.clear(chosen)

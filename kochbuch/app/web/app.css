@@ -272,3 +272,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .tabs[hidden]{display:none}
 .buy .sending label>span:last-child{opacity:.55}
 .plainbox .chips{margin:12px 0}
+.aislehead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}

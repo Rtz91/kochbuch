@@ -75,6 +75,7 @@ const serverApi = {
   shoppingAisle(key, aisle) { return this.call('PUT', 'api/shopping/aisle', { key, aisle }); },
   shoppingTick(uid, done) { return this.call('PATCH', 'api/shopping', { uid, done }); },
   shoppingRefresh() { return this.call('POST', 'api/shopping/refresh'); },
+  shoppingForget(key) { return this.call('DELETE', 'api/shopping/often', { key }); },
   shoppingClear() { return this.call('DELETE', 'api/shopping/done'); },
   shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
   access() { return this.call('GET', 'api/access'); },
@@ -794,7 +795,7 @@ function paintShop() {
 ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Home Assistant gibt es mehrere Listen. Wähle einmal aus, welche ihr zum Einkaufen benutzt.</p><a class="btn main" href="#mehr">Liste auswählen</a></div>' : ''}
     ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
     ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="150" placeholder="Zum Beispiel: 2 l Milch"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
-      ${often.length ? `<h2 class="aisle">Oft gekauft</h2><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
+      ${often.length ? `<div class="aislehead"><h2 class="aisle">Oft gekauft</h2><button class="link" id="forget">Bearbeiten</button></div><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
       ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
       ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
       <button class="btn wide" id="stock">Vorräte festlegen</button>` : ''}`;
@@ -823,6 +824,7 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
   });
   $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), push));
   if ($('#clear')) $('#clear').onclick = () => push(done.map(i => ({ kind: 'gone', uid: i.uid })), () => api.shoppingClear());
+  if ($('#forget')) $('#forget').onclick = () => forget(act);
   if ($('#stock')) $('#stock').onclick = () => stock(act);
 }
 
@@ -844,6 +846,21 @@ async function changeItem(item, push) {
     }
     if (text !== item.text) push([{ kind: 'text', uid: item.uid, text }], async () => api.shoppingRename(await realId(item.uid), text));
   }
+}
+
+async function forget(act) {
+  const gone = [];
+  const save = await sheet(`<h2>Oft gekauft</h2><p>Tippe an, was hier nicht mehr erscheinen soll. Trägst du es wieder mehrmals ein, kommt es zurück.</p><div class="chips wrapd" id="have"></div>
+    <div class="row"><button class="btn" data-close>Abbrechen</button><button class="btn main" id="ok">Speichern</button></div>`, (box, close) => {
+    const paint = () => {
+      const left = shopping.often.filter(o => !gone.includes(o.key));
+      $('#have').innerHTML = left.map(o => `<button class="chip" data-drop="${esc(o.key)}" aria-label="${esc(o.name)} entfernen">${esc(o.name)}${icon('x')}</button>`).join('') || '<p class="hint">Keine Vorschläge mehr.</p>';
+      $$('[data-drop]', box).forEach(b => b.onclick = () => { gone.push(b.dataset.drop); paint(); });
+    };
+    $('#ok').onclick = () => close(true);
+    paint();
+  });
+  if (save && gone.length) act(async () => { for (const key of gone) await api.shoppingForget(key); });
 }
 
 async function stock(act) {
