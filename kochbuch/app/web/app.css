@@ -258,3 +258,8 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .idea article>h3{font-size:24px;margin:34px 0 6px}.idea .ing label{cursor:default}.idea .acts{margin-top:22px}.idea article>.btn.wide{margin-top:12px}.idea article .hint{margin-top:18px}
 .stir{width:104px;height:104px;margin:22px auto 26px;border-radius:50%;background:var(--herb);color:#22330a;display:grid;place-items:center}.stir svg{width:52px;height:52px}
 @media(prefers-reduced-motion:no-preference){.stir svg{animation:stir 2.4s ease-in-out infinite}@keyframes stir{50%{transform:rotate(90deg) scale(1.18)}}}
+.num[hidden]{display:none}
+.extra{margin-top:30px;border-block:1px solid var(--line);padding:4px 0}.extra summary{display:flex;align-items:center;gap:12px;min-height:60px;cursor:pointer;list-style:none}.extra summary::-webkit-details-marker{display:none}
+.extra summary span{flex:1}.extra summary b{display:block;font:750 21px/1.2 var(--head)}.extra summary small{color:var(--soft);font-size:15px}
+.extra summary::after{content:"";width:10px;height:10px;margin:0 8px 5px;border:solid var(--beet-ink);border-width:0 2.500px 2.500px 0;transform:rotate(45deg)}.extra[open] summary::after{transform:rotate(-135deg);margin-bottom:-5px}
+.extra .num{margin-top:12px}.extra .num:last-child{margin-bottom:18px}
