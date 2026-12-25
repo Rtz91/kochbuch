@@ -1146,6 +1146,12 @@ function pizzaRecipe(p) {
   };
 }
 
+// Eine gehaltene Taste für alle: Das iPhone meldet das Loslassen nicht immer, deshalb beendet
+// jede andere Berührung das Weiterzählen.
+let holding = null;
+const release = () => { clearTimeout(holding); holding = null; };
+['pointerdown', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'focusin', 'scroll', 'blur'].forEach(type => addEventListener(type, release, { capture: true, passive: true }));
+
 function pizza() {
   const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, oven: 'stone', phases: [5, 15, 8], ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
@@ -1237,13 +1243,17 @@ function pizza() {
     });
     // Gedrückt halten zählt weiter.
     $$('[data-nudge]', root).forEach(b => {
-      let timer;
-      const run = () => nudge(b.dataset.nudge, Number(b.dataset.dir)), stop = () => { clearTimeout(timer); timer = null; };
-      const again = () => { if (!b.isConnected) return; b.held = true; run(); timer = setTimeout(again, 80); };
-      b.onpointerdown = () => { b.held = false; stop(); timer = setTimeout(again, 450); };
-      b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+      const k = b.dataset.nudge, run = () => nudge(k, Number(b.dataset.dir));
+      let heldAt = 0;
+      const again = () => {
+        const before = value(k);
+        run(); heldAt = Date.now();
+        if (b.isConnected && value(k) !== before) holding = setTimeout(again, 80);   // am Anschlag ist Schluss
+      };
+      b.onpointerdown = () => { release(); heldAt = 0; holding = setTimeout(again, 450); };
+      b.onpointerleave = release;
       b.oncontextmenu = e => e.preventDefault();
-      b.onclick = () => { if (!b.held) run(); b.held = false; };
+      b.onclick = () => { release(); if (Date.now() - heldAt > 400) run(); heldAt = 0; };
     });
   };
   const drawPhases = () => {
