@@ -29,6 +29,7 @@ Object.assign(ICONS, {
   star: 'M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z',
   trash: 'M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500',
   spark: 'M10.500 5l1.900 5.100 5.100 1.900-5.100 1.900-1.900 5.100-1.900-5.100L3.500 12l5.100-1.900zM18.500 3.500v5M16 6h5M18.500 16.500v4M16.500 18.500h4',
+  sync: 'M19.500 9.500A8 8 0 005.200 8M4.500 4.500V8.500H8.500M4.500 14.500A8 8 0 0018.800 16M19.500 19.500V15.500H15.500',
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3',
   save: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
 });
@@ -255,7 +256,30 @@ function ask(title, text, yes, no = 'Abbrechen', bad = false) {
   return new Promise(done => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
 }
 
-const go = hash => { if (location.hash.slice(1) === hash) render(); else location.hash = hash; };
+// Wechselt die Ansicht im selben Moment. Ein gewöhnlicher Sprung zu #… zeigt in Safari erst noch
+// einmal die alte Seite, bei # sogar nach oben gerollt.
+const go = hash => {
+  if (location.hash.slice(1) !== hash) history.pushState({ d: ++depth }, '', `#${hash}`);
+  render();
+};
+addEventListener('click', e => {
+  const a = e.target.closest?.('a[href^="#"]');
+  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  go(a.getAttribute('href').slice(1));
+});
+// Baut eine Ansicht auf. Der Kopf bleibt dabei dasselbe Element, damit er nicht kurz verschwindet.
+function mount(html) {
+  const next = document.createElement('template');
+  next.innerHTML = html;
+  const old = app.firstElementChild, head = next.content.firstElementChild;
+  if (old?.tagName !== 'HEADER' || head?.tagName !== 'HEADER') { app.replaceChildren(next.content); return; }
+  old.className = head.className;
+  old.replaceChildren(...head.childNodes);
+  head.remove();
+  while (old.nextSibling) old.nextSibling.remove();
+  old.after(next.content);
+}
 // Zurück im Verlauf, damit die Zurück-Taste des Handys nicht im Kreis führt.
 // Jeder Eintrag merkt sich in history.state, wie tief er liegt.
 let depth = history.state?.d || 0;
@@ -313,7 +337,7 @@ function home() {
   const used = new Set(recipes.flatMap(r => r.categories));
   const filters = ['Alle', 'Favoriten', ...(recipes.some(r => scoreOf(r) >= 4) ? ['Lieblinge'] : []), 'Bis 30 Min.', ...CATEGORIES.filter(c => used.has(c)), ...[...used].filter(c => !CATEGORIES.includes(c))];
   if (!filters.includes(view.filter)) view.filter = 'Alle';
-  app.innerHTML = `
+  mount(`
     <header class="top"><div>
       <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#pizza" aria-label="Pizzateig-Rechner" title="Pizzateig-Rechner">${icon('pizza')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
       <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
@@ -322,7 +346,7 @@ function home() {
       <div class="wrap"><nav class="chips" style="padding-inline:var(--gut)" aria-label="Filter">${filters.map(f => `<button class="chip" data-filter="${esc(f)}" aria-pressed="${f === view.filter}">${esc(f)}</button>`).join('')}</nav></div>
       <div class="list"><div class="wrap" id="results"></div></div>
     </main>
-    <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>`;
+    <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>`);
   results();
   $('#q').oninput = e => { view.query = e.target.value; results(); };
   $('#dice').onclick = () => {
@@ -372,7 +396,7 @@ function detail(r) {
   const steps = stepsOf(r);
   const facts = [['Vorbereiten', r.prep && minutes(r.prep)], ['Kochen oder Backen', r.cook && minutes(r.cook)], ['Aufwand', r.difficulty], ['Rezept von', r.from]].filter(f => f[1]);
   const tags = [...r.categories, ...r.tags];
-  app.innerHTML = `<article>
+  mount(`<article>
     <div class="hero">${picture(r, true)}
       <div class="over"><button class="round" id="back" aria-label="Zurück">${icon('back')}</button><i class="gap"></i>
         <button class="round ${r.favorite ? 'on' : ''}" id="fav" aria-pressed="${r.favorite}" aria-label="Favorit">${icon('heart')}</button>
@@ -393,7 +417,7 @@ function detail(r) {
             <button class="btn" id="rate">${icon('star')}Bewerten</button></div>
           <div class="acts"><button class="btn" id="toplan">${icon('week')}Einplanen</button><a class="btn" href="#edit-${r.id}">${icon('pen')}Bearbeiten</a><button class="btn bad" id="del">Löschen</button></div></section>
       </div></div></div>
-    ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">Kochen starten</a>` : ''}</article>`;
+    ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">Kochen starten</a>` : ''}</article>`);
 
   const paint = () => {
     if (!$('#ing')) return;
@@ -512,13 +536,13 @@ function week(start) {
   const label = d => dayOf(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' });
   const link = d => d === now ? 'woche' : `woche-${d}`;
   const open = plan.filter(p => days.includes(p.day) && p.day >= today() && find(p.recipe));
-  app.innerHTML = `
+  mount(`
     <header class="top slim"><div><div class="bar"><h1>Wochenplan</h1></div>
       <div class="flip"><button class="round" id="before" aria-label="Vorige Woche">${icon('back')}</button><p><b>${first === now ? 'Diese Woche' : first === plus(now, 7) ? 'Nächste Woche' : 'Woche'}</b><span>${label(first)} bis ${label(days[6])}</span></p><button class="round next" id="after" aria-label="Nächste Woche">${icon('back')}</button></div></div></header>
     <main class="page"><ul class="days">${days.map(d => `<li class="${d === today() ? 'now' : d < today() ? 'past' : ''}"><div class="dayhead"><h2>${esc(dayName(d))}</h2><span>${label(d)}</span><button class="round" data-add="${d}" aria-label="Gericht für ${esc(dayName(d, true))} eintragen">${icon('plus')}</button></div>
       ${plan.filter(p => p.day === d).map(p => { const r = find(p.recipe); return `<button class="meal" data-meal="${p.id}">${r ? `<span class="mini">${picture(r)}</span>` : `<span class="mini">${icon('pen')}</span>`}<span><b>${esc(r?.title || p.title)}</b>${r ? `<small>${p.servings} ${esc(r.unit)}</small>` : ''}</span></button>`; }).join('')}</li>`).join('')}</ul>
       ${open.length ? `<a class="btn main wide" href="#kauf-${first}">${icon('cart')}Einkaufsliste daraus machen</a>` : '<p class="hint">Trage Gerichte ein, dann wird daraus mit einem Tipp eine gemeinsame Einkaufsliste.</p>'}
-    </main>`;
+    </main>`);
   $('#before').onclick = () => replace(link(plus(first, -7)));
   $('#after').onclick = () => replace(link(plus(first, 7)));
   $$('[data-add]').forEach(b => b.onclick = () => planDay(b.dataset.add));
@@ -634,11 +658,11 @@ async function choose(entries, title, back) {
   try { shopping = await api.shopping(); staples = shopping.staples; } catch { /* siehe oben */ }
   if (location.hash !== place || locked) return;
   const items = shoppingItems(entries).map(it => ({ ...it, home: inStock(it.key, staples) })), many = entries.length > 1;
-  app.innerHTML = `
+  mount(`
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Auf die Einkaufsliste</h1></div></header>
     <main class="edit"><p class="lead">${esc(title)}</p><p class="hint">Tippe an, was ihr noch zu Hause habt. ${items.some(i => i.home) ? 'Eure Vorräte sind schon abgewählt.' : ''}</p>
       <ul class="buy">${items.map((it, i) => `<li><label><input type="checkbox" data-buy="${i}" ${it.home ? '' : 'checked'}><span class="tickbox"></span><span><b>${esc(it.name)}</b>${it.amount ? ` ${esc(it.amount)}` : ''}${many ? `<small>${esc([...it.from].join(', '))}</small>` : ''}</span></label></li>`).join('')}</ul>
-      <div class="stick"><button class="btn main wide" id="put"></button></div></main>`;
+      <div class="stick"><button class="btn main wide" id="put"></button></div></main>`);
   const chosen = () => $$('[data-buy]:checked').map(b => b);
   const paint = () => { const n = chosen().length; $('#put').disabled = !n; $('#put').textContent = n ? `${n} ${n === 1 ? 'Zutat' : 'Zutaten'} hinzufügen` : 'Nichts ausgewählt'; };
   $('.buy').onchange = paint;
@@ -662,7 +686,7 @@ async function choose(entries, title, back) {
 
 let shopping = null;
 async function shop() {
-  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>`;
+  mount(`<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>`);
   if (shopping) paintShop();
   await loadShop();
 }
@@ -671,6 +695,16 @@ async function loadShop() {
     if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = null; }
   }
 }
+// Apple Erinnerungen gleicht die Home-Assistant-App ab („Reminders Sync“). Von außen anstoßen lässt
+// sie sich nur, indem man sie öffnet: Dann beginnt der Abgleich nach etwa einer Sekunde von selbst.
+const APPLE = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const appleButton = () => !APPLE ? '' : window === top
+  ? `<a class="btn wide" id="apple" href="homeassistant://">${icon('sync')}Mit Apple Erinnerungen abgleichen</a><p class="hint">Öffnet kurz die Home-Assistant-App, dort startet der Abgleich von selbst.</p>`
+  : `<button class="btn wide" id="applehelp">${icon('sync')}Abgleich mit Apple Erinnerungen</button>`;
+const appleHelp = () => sheet(`<h2>Abgleich mit Apple</h2><p>In der Home-Assistant-App kann das Kochbuch den Abgleich nicht selbst starten. Stell dort einmal ein, dass sie bei geöffneter App jede Minute nachsieht:</p>
+  <p class="hint">Einstellungen &gt; Companion App &gt; Reminders Sync. Wähle bei „Check Home Assistant every“ eine Minute. Der Name kann auf Deutsch anders lauten.</p>
+  <p class="hint">Sofort geht es dort mit „Sync now“ oder wenn du die App kurz verlässt und wieder öffnest.</p><div class="row"><button class="btn main" data-close>Verstanden</button></div>`, () => {});
+
 function paintShop() {
   const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
   const row = i => {
@@ -688,7 +722,7 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
       ${often.length ? `<h2 class="aisle">Oft gekauft</h2><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
       ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
       ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
-      <button class="btn wide" id="stock">Vorräte festlegen</button>` : ''}`;
+      <button class="btn wide" id="stock">Vorräte festlegen</button>${appleButton()}` : ''}`;
   if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
   const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
   const add = item => act(async () => { if (await sendToList([item])) toast(item.amount ? `${item.name} ergänzt` : `${item.name} steht schon auf der Liste`); });
@@ -709,6 +743,7 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
   $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), act));
   if ($('#clear')) $('#clear').onclick = () => act(() => api.shoppingClear());
   if ($('#stock')) $('#stock').onclick = () => stock(act);
+  if ($('#applehelp')) $('#applehelp').onclick = appleHelp;
 }
 
 async function changeItem(item, act) {
@@ -767,10 +802,10 @@ function paintLists(s) {
 
 let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
 async function more() {
-  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
+  mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
-      <div id="lists"></div><div id="house"></div></main>`;
+      <div id="lists"></div><div id="house"></div></main>`);
   pickList();
   if (!api.access) return;
   if (access) paintHouse(access);
@@ -806,7 +841,7 @@ function paintHouse(a) {
 }
 
 async function bin() {
-  app.innerHTML = `<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Papierkorb</h1></div></header><main class="edit" id="bin"></main>`;
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Papierkorb</h1></div></header><main class="edit" id="bin"></main>`);
   $('#cancel').onclick = () => goBack('mehr');
   let gone;
   try { gone = await api.trash(); } catch (err) { toast(err.message); return; }
@@ -822,7 +857,7 @@ async function bin() {
 
 function lockScreen() {
   stayAwake(false);
-  app.innerHTML = `<main class="lock"><form id="unlock">${icon('lock')}<h1>Kochbuch</h1><label class="f" for="f-pin"><span>Familien-PIN</span><input id="f-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required></label><p id="wrong" role="alert"></p><button class="btn main wide">Öffnen</button><p class="hint">PIN vergessen? In Home Assistant kannst du sie über die Seitenleiste unter „Mehr“ neu festlegen.</p></form></main>`;
+  mount(`<main class="lock"><form id="unlock">${icon('lock')}<h1>Kochbuch</h1><label class="f" for="f-pin"><span>Familien-PIN</span><input id="f-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required></label><p id="wrong" role="alert"></p><button class="btn main wide">Öffnen</button><p class="hint">PIN vergessen? In Home Assistant kannst du sie über die Seitenleiste unter „Mehr“ neu festlegen.</p></form></main>`);
   $('#unlock').onsubmit = async e => {
     e.preventDefault();
     try { await api.unlock($('#f-pin').value); locked = false; await refresh(); render(); } catch (err) { $('#wrong').textContent = err.message; $('#f-pin').select(); }
@@ -848,7 +883,7 @@ async function stayAwake(on) {
 function cook(r) {
   const items = parseIngredients(r.ingredients), factor = factorOf(r), steps = stepsOf(r);
   const pages = steps.length + (items.length ? 1 : 0), off = items.length ? 1 : 0;
-  app.innerHTML = `<div class="cook">
+  mount(`<div class="cook">
     <header><button class="round" id="quit" aria-label="Kochansicht schließen">${icon('x')}</button><p>${esc(r.title)}</p><span style="width:46px"></span></header>
     <div class="prog" aria-hidden="true">${'<i></i>'.repeat(pages)}</div>
     <div class="slides" tabindex="0" aria-label="Schritte">
@@ -858,7 +893,7 @@ function cook(r) {
         return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say">${withTimers(s, `Schritt ${i + 1}`)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
       }).join('')}
     </div>
-    <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`;
+    <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
   const box = $('.slides'), bars = $$('.prog i');
   let at = Math.min(cook.at?.id === r.id ? cook.at.n : 0, pages - 1);
   const paint = () => {
@@ -926,7 +961,7 @@ setInterval(tick, 500);
 let running = null;
 function add() {
   running?.abort();
-  app.innerHTML = `
+  mount(`
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Rezept hinzufügen</h1></div></header>
     <main class="edit" id="ways">
       <label class="photo snap">${icon('camera')}<b>Foto auswerten</b><small>Ein fertiges Gericht, eine Kochbuchseite, Omas Zettel oder ein Screenshot. Bis zu 4 Bilder für ein Rezept.</small><input type="file" id="f-snap" accept="image/*" multiple aria-label="Fotos auswerten"></label>
@@ -934,7 +969,7 @@ function add() {
       <form id="paste"><label class="f" for="f-paste"><span>Link oder Rezepttext</span><textarea id="f-paste" rows="3" placeholder="https://… oder kopierter Text"></textarea></label><button class="btn main wide">Übernehmen</button></form>
       <button class="btn wide" id="typed">${icon('pen')}Selbst eintippen</button>
       <a class="btn wide" href="#pizza">${icon('pizza')}Pizzateig berechnen</a>
-    </main>`;
+    </main>`);
   $('#cancel').onclick = () => goBack('');
   $('#typed').onclick = () => replace('neu');
   api.canRead().then(ok => { if ($('#noai')) $('#noai').hidden = ok; }).catch(() => {});
@@ -1022,7 +1057,7 @@ async function think(change = '') {
 
 function ideas() {
   const r = idea.recipe, alert = ideaError ? `<div class="error" role="alert"><p>${esc(ideaError)}</p></div>` : '';
-  const frame = html => { app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>KI-Koch</h1></div></div></header><main class="page idea">${html}</main>`; };
+  const frame = html => { mount(`<header class="top slim"><div><div class="bar"><h1>KI-Koch</h1></div></div></header><main class="page idea">${html}</main>`); };
   if (thinking) {
     frame(`<div class="wait" role="status"><div class="stir">${icon('spark')}</div><h2>Ich denke mir etwas aus</h2><p>Das dauert meist unter einer Minute. Du kannst solange weiterblättern.</p><button class="btn" id="stop">Abbrechen</button></div>`);
     $('#stop').onclick = () => { thinking?.abort(); thinking = null; ideas(); };
@@ -1197,7 +1232,7 @@ function pizza() {
   }
   const chips = (key, list) => `<div class="chips wrapd">${list.map(([v, n]) => `<button type="button" class="chip" data-set="${key}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
   const num = (id, label, min, max, step) => `<div class="f num"><label for="p-${id}">${label}</label><div><button type="button" data-nudge="${id}" data-dir="-1" aria-label="Weniger">${icon('minus')}</button><input id="p-${id}" inputmode="decimal" autocomplete="off" data-min="${min}" data-max="${max}" data-step="${step}"><button type="button" data-nudge="${id}" data-dir="1" aria-label="Mehr">${icon('plus')}</button></div></div>`;
-  app.innerHTML = `
+  mount(`
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Pizzateig-Rechner</h1></div></header>
     <main class="edit pizza">
       <section class="dough" aria-live="polite"><dl id="dough"></dl><p id="small"></p></section>
@@ -1218,7 +1253,7 @@ function pizza() {
         <div class="acts"><button type="button" class="btn" id="addround">${icon('plus')}Runde</button><button type="button" class="btn" id="cutround">${icon('minus')}Letzte Runde</button></div></details>
       <button class="btn main wide" id="keep">Als Rezept speichern</button>
       <button class="btn wide" id="back0">Zurücksetzen</button>
-    </main>`;
+    </main>`);
   const show = { weight: n => `${n} g`, temp: n => `${n} °C` };
   const phase = k => /^ph\d$/.test(k) ? Number(k[2]) : -1;
   const value = k => (phase(k) >= 0 ? p.phases[phase(k)] : k === 'own' ? p.own ?? advised(p).share : p[k]);
@@ -1344,7 +1379,7 @@ function edit(original) {
   const field = (id, label, html, hint = '', cls = '') => `<label class="f ${cls}" for="f-${id}"><span>${label}</span>${html}${hint ? `<small>${hint}</small>` : ''}</label>`;
   const input = (id, attrs = '') => `<input id="f-${id}" value="${esc(r[id] || '')}" ${attrs}>`;
   const area = (id, rows, ph) => `<textarea id="f-${id}" rows="${rows}" placeholder="${esc(ph)}">${esc(r[id])}</textarea>`;
-  app.innerHTML = `
+  mount(`
     <header class="ehead"><div><button class="round" id="cancel" type="button" aria-label="Schließen">${icon('x')}</button><h1>${original ? 'Rezept bearbeiten' : 'Neues Rezept'}</h1><button class="btn main" form="form" id="save-top">Speichern</button></div></header>
     <form class="edit" id="form" novalidate>
       ${draft ? `<div class="error" style="margin:16px 0 0"><p>${draft.imported === 'pizza' ? 'Dein Pizzateig ist fertig berechnet. Ergänze ihn, wenn du magst, und speichere ihn dann.' : draft.imported ? 'Das ist ein Vorschlag. Schau kurz drüber, vor allem über die Mengen, und speichere ihn dann.' : 'Dein letzter Entwurf ist wieder da.'}</p><button type="button" class="link" id="drop">Entwurf verwerfen</button></div>` : ''}
@@ -1363,7 +1398,7 @@ function edit(original) {
       ${field('tags', 'Schlagwörter', `<input id="f-tags" autocomplete="off" value="${esc(r.tags.join(', '))}" placeholder="vegetarisch, schnell">`, 'Mit Komma trennen.')}
       ${field('notes', 'Notizen', area('notes', 3, 'Tipps, Varianten, was beim nächsten Mal anders soll'))}
       <div class="save"><button class="btn main" id="save">Speichern</button></div>
-    </form>`;
+    </form>`);
 
   let { image } = r, busy = false, dirty = Boolean(draft);
   const photo = () => {
@@ -1423,8 +1458,9 @@ function edit(original) {
 }
 
 /* ---------- Ablauf ---------- */
-let last = null;
+let last = null, drawn = null;       // drawn: Adresse der gezeigten Ansicht
 function render() {
+  drawn = location.hash;
   const hash = location.hash.slice(1);
   const tabbed = !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash);
   document.body.classList.toggle('tabbed', tabbed);
@@ -1462,7 +1498,9 @@ function render() {
 addEventListener('scroll', () => { if (last === '') render.y = scrollY; }, { passive: true });
 history.scrollRestoration = 'manual';   // die Stelle in der Übersicht merkt sich view.scroll
 if (history.state?.d == null) history.replaceState({ d: 0 }, '');
-addEventListener('hashchange', () => { track(); render(); });
+const moved = () => { if (location.hash !== drawn) { track(); render(); } };
+addEventListener('popstate', moved);
+addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }

@@ -44,6 +44,10 @@ Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und B
 
  Gibt es mehrere Listen, wählst du unter **Mehr** einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
 
+### Abgleich mit Apple Erinnerungen
+
+Den Abgleich macht die Home-Assistant-App auf dem iPhone unter **Einstellungen > Companion App > Reminders Sync**. Er läuft, sobald die App geöffnet wird. Auf der Website des Kochbuchs öffnet der Knopf **Mit Apple Erinnerungen abgleichen** unter **Einkauf** deshalb kurz diese App. Benutzt du das Kochbuch in der App selbst, stelle dort bei **Check Home Assistant every** eine Minute ein.
+
 ## Wochenplan
 
 Unter **Woche** verteilst du Gerichte auf Tage. **Einkaufsliste daraus machen** fasst gleiche Zutaten aller Gerichte zusammen, die in der Woche noch kommen.
