@@ -28,9 +28,14 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 
 ## Bilder erzeugen
 
-Fehlt ein Foto, kann die KI eins erzeugen: im Rezept über **Bild erzeugen** oder beim Bearbeiten unter dem Foto. Dafür braucht Home Assistant einen KI-Dienst, der Bilder erzeugen kann, zum Beispiel Google Gemini oder OpenAI. Anthropic kann das nicht. Bei mehreren Diensten wählst du unter **Einstellungen > System > KI** einen für die Bilderzeugung.
+Fehlt ein Foto, kann die KI eins erzeugen: im Rezept über **Bild erzeugen** oder beim Bearbeiten unter dem Foto. Dafür gibt es zwei Wege:
 
-An den Anbieter gehen Name, Kurzbeschreibung und Zutaten des Rezepts. Jedes Bild kostet beim Anbieter meist ein paar Cent. Das Bild zeigt, wie das Gericht aussehen könnte, nicht euer eigenes.
+- **Cloudflare, kostenlos:** Unter **Mehr > Rezeptbilder** einmal Account ID und API-Token eintragen, die Schritte stehen dort. Im kostenlosen Tarif reicht das Tageskontingent für rund 95 Bilder. Ist es leer, geht es am nächsten Tag weiter.
+- **Google Gemini oder OpenAI über Home Assistant:** Jedes Bild kostet beim Anbieter meist ein paar Cent. Bei mehreren Diensten wählst du unter **Einstellungen > System > KI** einen für die Bilderzeugung. Anthropic kann keine Bilder erzeugen.
+
+Ist Cloudflare eingerichtet, wird es immer zuerst benutzt. Hat Home Assistant einen KI-Dienst für Text, beschreibt der das Gericht vorher auf Englisch, damit das Bild besser passt. An die Anbieter gehen Name, Kurzbeschreibung und Zutaten des Rezepts. Der Zugang zu Cloudflare liegt nur im Kochbuch auf eurem Gerät und in den Backups von Home Assistant, nicht in der Datei unter **Mehr > Sicherung**.
+
+Das Bild zeigt, wie das Gericht aussehen könnte, nicht euer eigenes.
 
 ## KI-Koch
 

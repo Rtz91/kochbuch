@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -442,7 +442,29 @@ def start_picture(raw):
 
 
 def new_picture(title, intro, ingredients):
-    return {"image": store_image(importer.draw(title, intro, ingredients))}
+    with session() as con:
+        cloudflare = setting(con, "cloudflare")
+    return {"image": store_image(importer.draw(title, intro, ingredients, cloudflare))}
+
+
+def set_cloudflare(raw):
+    """Merkt sich den Zugang zu Cloudflare. Er wird nie wieder ausgegeben und fehlt in der Sicherung."""
+    raw = raw if isinstance(raw, dict) else {}
+    access = None
+    if raw.get("account") or raw.get("token"):
+        account = re.search(r"[0-9a-f]{32}", text(raw.get("account"), 300).lower())
+        token = text(raw.get("token"), 300)
+        if not account:
+            raise ApiError(400, "Die Account ID hat 32 Zeichen, Ziffern und die Buchstaben a bis f.")
+        if not re.fullmatch(r"[\w.-]{20,200}", token, re.ASCII):
+            raise ApiError(400, "Das sieht nicht nach einem API-Token von Cloudflare aus.")
+        access = {"account": account[0], "token": token}
+        try:
+            importer.check_cloudflare(access)
+        except importer.ImportFailed as err:
+            raise ApiError(400, str(err)) from None
+    with session() as con:
+        set_setting(con, "cloudflare", access)
 
 
 def start_job(task, *args):
@@ -664,14 +686,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {**shopping.overview(chosen), **extra})
         if path == "api/access":
             with session() as con:
-                pin = setting(con, "pin")
-            return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION,
+                pin, free = setting(con, "pin"), setting(con, "cloudflare")
+            return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION, "cloudflare": bool(free),
                                     "open": not pin or self.inside() or self.has_key(pin)})
         if path == "api/backup":
             return self.send_backup()
         if path == "api/import":
+            with session() as con:
+                free = setting(con, "cloudflare")
             return self.reply(200, {"ki": bool(importer.ai_entities()), "ideen": bool(importer.ai_entities(images=False)),
-                                    "bilder": bool(importer.painters())})
+                                    "bilder": bool(free or importer.painters())})
         if path.startswith("api/import/"):
             with jobs_lock:
                 job = dict(jobs.get(path[11:]) or {})
@@ -817,6 +841,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(403, "Die PIN lässt sich nur in Home Assistant über die Seitenleiste ändern.")
                 with session() as con:
                     set_pin(con, text(raw.get("pin") if isinstance(raw, dict) else "", 20))
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "cloudflare"):
+                set_cloudflare(self.json())
                 self.reply(200, {"ok": True})
             case ("POST", "api", "backup"):
                 self.reply(200, {"added": self.take_backup()})

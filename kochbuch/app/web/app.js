@@ -81,6 +81,7 @@ const serverApi = {
   access() { return this.call('GET', 'api/access'); },
   unlock(pin) { return this.call('POST', 'api/access', { pin }); },
   setPin(pin) { return this.call('PUT', 'api/access', { pin }); },
+  setCloudflare(account, token) { return this.call('PUT', 'api/cloudflare', { account, token }); },
   backup: 'api/backup',
   restoreBackup(file) { return this.call('POST', 'api/backup', null, file); },
   async upload(blob) { return (await this.call('POST', 'api/images', null, blob)).image; },
@@ -1030,6 +1031,8 @@ function paintHouse(a) {
   $('#house').innerHTML = `
     <section class="tip plainbox"><h2>Familien-PIN</h2><p>${a.pin ? 'Eingeschaltet. Jedes Gerät fragt auf der Website einmal nach der PIN.' : 'Ausgeschaltet. Jeder in eurem WLAN kann auf der Website Rezepte ansehen, ändern und löschen.'}</p>
       ${a.inside ? `<div class="acts"><button class="btn main" id="pin">${a.pin ? 'PIN ändern' : 'PIN festlegen'}</button>${a.pin ? '<button class="btn bad" id="nopin">Ausschalten</button>' : ''}</div>` : '<p class="hint">Ändern kannst du das in Home Assistant, wenn du das Kochbuch über die Seitenleiste öffnest.</p>'}</section>
+    ${api.setCloudflare ? `<section class="tip plainbox"><h2>Rezeptbilder</h2><p>${a.cloudflare ? 'Verbunden mit Cloudflare. In Rezepten ohne Foto steht unten „Bild erzeugen“.' : 'Die KI kann Bilder zu euren Rezepten erzeugen. Bei Cloudflare geht das kostenlos, das Tageskontingent reicht für viele Bilder.'}</p>
+      <div class="acts"><button class="btn ${a.cloudflare ? '' : 'main'}" id="cf">${a.cloudflare ? 'Zugang ändern' : 'Kostenlos einrichten'}</button>${a.cloudflare ? '<button class="btn bad" id="nocf">Trennen</button>' : ''}</div></section>` : ''}
     <section class="tip plainbox"><h2>Sicherung</h2><p>Eine Datei mit allen Rezepten, Fotos, Bewertungen und dem Wochenplan. Damit kann das Kochbuch auch umziehen.</p>
       <div class="acts"><a class="btn" href="${api.backup}" download>${icon('save')}Herunterladen</a><label class="btn filebtn">Einspielen<input type="file" id="f-backup" accept=".zip,application/zip" aria-label="Sicherung einspielen"></label></div></section>
     <p class="hint">Version ${esc(a.version)}</p>`;
@@ -1042,6 +1045,23 @@ function paintHouse(a) {
   if ($('#nopin')) $('#nopin').onclick = async () => {
     if (!await ask('PIN ausschalten?', 'Danach kommt wieder jeder in eurem WLAN ohne PIN ins Kochbuch.', 'Ausschalten', 'Behalten', true)) return;
     try { await api.setPin(''); more(); } catch (err) { toast(err.message); }
+  };
+  if ($('#cf')) $('#cf').onclick = async () => {
+    const saved = await sheet(`<h2>Bilder mit Cloudflare</h2><ol class="how"><li><a href="https://dash.cloudflare.com/?to=/:account/ai/workers-ai" target="_blank" rel="noopener">Workers AI bei Cloudflare öffnen</a> und anmelden oder ein kostenloses Konto anlegen.</li><li><b>Use REST API</b> wählen, dann <b>Create a Workers AI API Token</b> und <b>Create API Token</b>.</li><li>Token und Account ID kopieren und hier einfügen.</li></ol>
+      <form id="cform"><label class="f" for="f-account"><span>Account ID</span><input id="f-account" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><label class="f" for="f-token"><span>API-Token</span><input id="f-token" type="password" autocomplete="off" required></label><p class="hint" id="cwrong" role="alert"></p><div class="row"><button type="button" class="btn" data-close>Abbrechen</button><button class="btn main">Verbinden</button></div></form>`, (box, close) => {
+      $('form', box).onsubmit = async e => {
+        e.preventDefault();
+        const go = $('.main', box);
+        go.disabled = true; $('#cwrong').textContent = 'Der Zugang wird geprüft …';
+        try { await api.setCloudflare($('#f-account').value.trim(), $('#f-token').value.trim()); close(true); }
+        catch (err) { $('#cwrong').textContent = err.message; go.disabled = false; }
+      };
+    });
+    if (saved) { canDraw = true; more(); toast('Verbunden. Du kannst jetzt Bilder erzeugen.'); }
+  };
+  if ($('#nocf')) $('#nocf').onclick = async () => {
+    if (!await ask('Cloudflare trennen?', 'Der Zugang wird aus dem Kochbuch gelöscht. Vorhandene Bilder bleiben.', 'Trennen', 'Behalten', true)) return;
+    try { await api.setCloudflare('', ''); checkDraw(); more(); } catch (err) { toast(err.message); }
   };
   $('#f-backup').onchange = async e => {
     const file = e.target.files[0];
@@ -1598,7 +1618,7 @@ function edit(original) {
       ${draft ? `<div class="error" style="margin:16px 0 0"><p>${draft.imported === 'pizza' ? 'Dein Pizzateig ist fertig berechnet. Ergänze ihn, wenn du magst, und speichere ihn dann.' : draft.imported ? 'Das ist ein Vorschlag. Schau kurz drüber, vor allem über die Mengen, und speichere ihn dann.' : 'Dein letzter Entwurf ist wieder da.'}</p><button type="button" class="link" id="drop">Entwurf verwerfen</button></div>` : ''}
       <label class="photo" id="photo"></label>
       <div class="under"><button type="button" class="btn" id="draw" hidden>${icon('camera')}<span></span></button><button type="button" class="link" id="nophoto">Foto entfernen</button></div>
-      <p class="hint" id="nodraw" hidden>Die KI kann hier auch ein Bild erzeugen. Dafür braucht Home Assistant einen Dienst, der das kann, zum Beispiel Google Gemini oder OpenAI.</p>
+      <p class="hint" id="nodraw" hidden>Die KI kann hier auch ein Bild erzeugen, das geht kostenlos. Richte es einmal unter „Mehr“ bei „Rezeptbilder“ ein.</p>
       ${field('title', 'Name', input('title', 'maxlength="120" autocomplete="off" placeholder="Wie heißt das Gericht?"'), '', 'big')}
       ${field('ingredients', 'Zutaten', area('ingredients', 6, '250 g Mehl\n3 Eier\n1/2 TL Salz'), 'Eine Zutat pro Zeile, Menge zuerst. Eine Zeile mit Doppelpunkt am Ende wird zur Überschrift, zum Beispiel „Für den Teig:“.')}
       <div class="read" id="read" hidden></div>

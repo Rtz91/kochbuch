@@ -3,6 +3,7 @@
 Webseiten mit Rezeptdaten (schema.org/Recipe) werden ohne KI gelesen. Für Fotos und
 freien Text fragt die App den KI-Dienst, der in Home Assistant eingerichtet ist (AI Task).
 """
+import base64
 import gzip
 import http.client
 import io
@@ -23,12 +24,15 @@ from urllib.parse import urljoin, urlsplit
 
 HA_API = os.environ.get("HA_API", "http://supervisor/core/api")
 TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+CLOUDFLARE = os.environ.get("CLOUDFLARE_API", "https://api.cloudflare.com/client/v4")
+CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
 MEDIA = Path(os.environ.get("MEDIA_DIR", "/media"))
 FOLDER = "kochbuch-import"
 PROMPT = (Path(__file__).parent / "rezept-auftrag.txt").read_text("utf-8")
 IDEA_PROMPT = (Path(__file__).parent / "ideen-auftrag.txt").read_text("utf-8")
 LIST_PROMPT = (Path(__file__).parent / "zettel-auftrag.txt").read_text("utf-8")
 PICTURE_PROMPT = (Path(__file__).parent / "bild-auftrag.txt").read_text("utf-8")
+LOOK_PROMPT = (Path(__file__).parent / "bild-beschreibung.txt").read_text("utf-8")
 IDEA_NOTE = "Vorschlag der KI, noch nicht nachgekocht."
 MAX_PAGE = 6 * 1024 * 1024
 MAX_TEXT = 40_000
@@ -285,13 +289,69 @@ def ask_service(action, call, entities):
     return answer if isinstance(answer, dict) else {}
 
 
-def draw(title, intro="", ingredients=""):
+def ask_cloudflare(access, path, data=None, kind="", timeout=20):
+    """Ruft Workers AI direkt auf: https://developers.cloudflare.com/workers-ai/get-started/rest-api/"""
+    request = urllib.request.Request(
+        f"{CLOUDFLARE}/accounts/{access['account']}/ai/{path}", data=data,
+        headers={"Authorization": f"Bearer {access['token']}", "User-Agent": "Kochbuch",
+                 **({"Content-Type": kind} if kind else {})})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as res:
+            return json.load(res)
+    except urllib.error.HTTPError as err:
+        body = err.read(600).decode("utf-8", "replace")
+        print("CLOUDFLARE-FEHLER", err.code, body, flush=True)
+        if err.code == 429 and ("3036" in body or "daily free" in body):
+            raise ImportFailed("Die kostenlosen Bilder für heute sind aufgebraucht. Morgen geht es weiter.") from None
+        if err.code in (408, 429) or err.code >= 500:
+            raise ImportFailed("Cloudflare hat gerade viel zu tun. Versuche es gleich noch einmal.") from None
+        if not data or err.code in (401, 403, 404):
+            raise ImportFailed("Cloudflare lehnt den Zugang ab. Prüfe Account ID und API-Token unter „Mehr“.") from None
+        raise ImportFailed("Cloudflare konnte dieses Bild nicht erzeugen.") from None
+    except (OSError, ValueError) as err:
+        print("CLOUDFLARE-FEHLER", repr(err), flush=True)
+        raise ImportFailed("Cloudflare antwortet nicht. Versuche es noch einmal.") from None
+
+
+def check_cloudflare(access):
+    """Fragt nur die Modellliste ab, das verbraucht kein Kontingent."""
+    ask_cloudflare(access, "models/search?per_page=1")
+
+
+def draw_free(access, dish):
+    # Das Bildmodell versteht Englisch besser. Ohne KI-Dienst in Home Assistant geht es auch auf Deutsch.
+    look = dish
+    if ai_entities(images=False):
+        try:
+            look = str(generate("Kochbuch Bild beschreiben", f"{LOOK_PROMPT}\n<gericht>\n{dish}\n</gericht>",
+                                {"beschreibung": field("Englische Bildbeschreibung", {"text": {"multiline": True}})}
+                                ).get("beschreibung") or dish)
+        except ImportFailed:
+            pass
+    fields = {"prompt": "Photorealistic food photograph of a finished home-cooked dish, natural daylight, simple tableware, "
+                        f"calm background, no people, no text. The dish: {look[:1500]}",
+              "width": 1280, "height": 800}
+    edge = secrets.token_hex(16)
+    form = "".join(f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                   for k, v in fields.items()) + f"--{edge}--\r\n"
+    answer = ask_cloudflare(access, f"run/{CLOUDFLARE_MODEL}", form.encode(),
+                            f"multipart/form-data; boundary={edge}", 120)
+    result = answer.get("result") if isinstance(answer, dict) else None
+    try:
+        return base64.b64decode(result["image"].split(",")[-1], validate=True)
+    except (TypeError, KeyError, AttributeError, ValueError):
+        raise ImportFailed("Cloudflare hat kein Bild geliefert. Versuche es noch einmal.") from None
+
+
+def draw(title, intro="", ingredients="", cloudflare=None):
     """Lässt ein Bild des Gerichts erzeugen und gibt die Bilddaten zurück."""
-    entities = painters()
-    if not entities:
-        raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet, der Bilder erzeugen kann.")
     dish = "\n".join(filter(None, [f"Name: {title}", intro and f"Beschreibung: {intro}",
                                    ingredients and f"Zutaten:\n{ingredients}"]))
+    if cloudflare:
+        return draw_free(cloudflare, dish)
+    entities = painters()
+    if not entities:
+        raise ImportFailed("Es ist noch kein KI-Dienst eingerichtet, der Bilder erzeugen kann.")
     answer = ask_service("generate_image", {
         "task_name": "Kochbuch Bild", "instructions": f"{PICTURE_PROMPT}\n<gericht>\n{dish}\n</gericht>"}, entities)
     # Home Assistant legt das Bild im Medienordner ab, den die App ohnehin sieht.

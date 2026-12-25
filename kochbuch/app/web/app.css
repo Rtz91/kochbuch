@@ -286,3 +286,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .pulse{width:44px;height:44px;border-radius:50%;background:currentColor;animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
 @media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+.how{margin:14px 0 4px;padding-left:22px;list-style:decimal;text-align:left;line-height:1.5}.how li{margin:8px 0}.how a{color:inherit;text-decoration:underline}
