@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -671,7 +671,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Bild nicht gefunden.")
         target = (WEB / (path or "index.html")).resolve()
         if target.is_relative_to(WEB) and target.is_file():
-            return self.file(target)
+            # Schriften und Beispielbilder nicht bei jedem Seitenwechsel neu prüfen.
+            fixed = path.startswith(("fonts/", "beispiele/"))
+            return self.file(target, "private, max-age=604800" if fixed else "no-cache")
         raise ApiError(404, "Nicht gefunden.")
 
     def change(self, path):

@@ -213,7 +213,7 @@ const minutes = n => n < 60 ? `${n} Min.` : `${Math.floor(n / 60)} Std.${n % 60 
 /* ---------- Bausteine ---------- */
 const COVERS = [['#cfe3a0', '#3c5a14'], ['#ffc629', '#8a1246'], ['#f3b7c6', '#8a1246'], ['#8a1246', '#ffc629']];
 function picture(r, eager) {
-  if (r.image) return `<img src="${esc(api.url(r.image))}" alt="" ${eager ? '' : 'loading="lazy"'}>`;
+  if (r.image) return `<img src="${esc(api.url(r.image))}" alt="" decoding="sync" ${eager ? '' : 'loading="lazy"'}>`;
   const [bg, fg] = COVERS[[...r.title].reduce((n, c) => n + c.charCodeAt(0), 0) % COVERS.length];
   return `<div class="blank" style="background:${bg};color:${fg}" aria-hidden="true"><b>${esc([...r.title][0].toUpperCase())}</b></div>`;
 }
@@ -263,7 +263,29 @@ function track() {
   if (history.state?.d == null) history.replaceState({ d: ++depth }, ''); else depth = history.state.d;
 }
 const TABS = [['', 'book', 'Rezepte'], ['woche', 'week', 'Woche'], ['ki', 'spark', 'KI-Koch'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
-const tabs = on => `<nav class="tabs" aria-label="Bereiche">${TABS.map(([h, i, n]) => `<a href="#${h}" ${h === on ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></a>`).join('')}</nav>`;
+// Die Leiste bleibt beim Seitenwechsel stehen und wird nicht neu gebaut.
+const bar = document.createElement('nav');
+bar.className = 'tabs';
+bar.setAttribute('aria-label', 'Bereiche');
+bar.innerHTML = TABS.map(([h, i, n]) => `<a href="#${h}">${icon(i)}<span>${n}</span></a>`).join('');
+bar.hidden = true;
+app.after(bar);
+function markTab(hash, shown) {
+  bar.hidden = !shown;
+  $$('a', bar).forEach((a, i) => { if (TABS[i][0] === hash.split('-')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+}
+
+// Schon geladene Fotos wandern in die neue Ansicht, statt noch einmal aufgebaut zu werden.
+const photos = new Map();
+function reusePhotos() {
+  for (const img of $$('img', app)) {
+    const known = photos.get(img.src);
+    if (known === img) continue;
+    if (known && !known.isConnected && known.complete && known.naturalWidth) { known.alt = img.alt; img.replaceWith(known); }
+    else if (!known?.isConnected) photos.set(img.src, img);
+  }
+  for (const [src, img] of photos) { if (photos.size <= 120) break; if (!img.isConnected) photos.delete(src); }
+}
 const goBack = fallback => { if (depth > 0) history.back(); else replace(fallback); };
 function replace(hash) { history.replaceState({ d: depth }, '', `#${hash}`); render(); }
 
@@ -300,7 +322,7 @@ function home() {
       <div class="wrap"><nav class="chips" style="padding-inline:var(--gut)" aria-label="Filter">${filters.map(f => `<button class="chip" data-filter="${esc(f)}" aria-pressed="${f === view.filter}">${esc(f)}</button>`).join('')}</nav></div>
       <div class="list"><div class="wrap" id="results"></div></div>
     </main>
-    <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>${tabs('')}`;
+    <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>`;
   results();
   $('#q').oninput = e => { view.query = e.target.value; results(); };
   $('#dice').onclick = () => {
@@ -335,6 +357,7 @@ function results() {
     html += `<div class="empty"><h2>Noch ist alles leer</h2><p>Fang mit dem Gericht an, das bei euch am häufigsten gewünscht wird.</p><a class="btn main" href="#plus">Erstes Rezept anlegen</a></div>`;
   }
   box.innerHTML = html;
+  reusePhotos();
   if ($('#retry')) $('#retry').onclick = async () => { await refresh(); render(); };
   if ($('#reset')) $('#reset').onclick = () => { view.query = ''; view.filter = 'Alle'; home(); };
   if ($('#noex')) $('#noex').onclick = async () => {
@@ -495,7 +518,7 @@ function week(start) {
     <main class="page"><ul class="days">${days.map(d => `<li class="${d === today() ? 'now' : d < today() ? 'past' : ''}"><div class="dayhead"><h2>${esc(dayName(d))}</h2><span>${label(d)}</span><button class="round" data-add="${d}" aria-label="Gericht für ${esc(dayName(d, true))} eintragen">${icon('plus')}</button></div>
       ${plan.filter(p => p.day === d).map(p => { const r = find(p.recipe); return `<button class="meal" data-meal="${p.id}">${r ? `<span class="mini">${picture(r)}</span>` : `<span class="mini">${icon('pen')}</span>`}<span><b>${esc(r?.title || p.title)}</b>${r ? `<small>${p.servings} ${esc(r.unit)}</small>` : ''}</span></button>`; }).join('')}</li>`).join('')}</ul>
       ${open.length ? `<a class="btn main wide" href="#kauf-${first}">${icon('cart')}Einkaufsliste daraus machen</a>` : '<p class="hint">Trage Gerichte ein, dann wird daraus mit einem Tipp eine gemeinsame Einkaufsliste.</p>'}
-    </main>${tabs('woche')}`;
+    </main>`;
   $('#before').onclick = () => replace(link(plus(first, -7)));
   $('#after').onclick = () => replace(link(plus(first, 7)));
   $$('[data-add]').forEach(b => b.onclick = () => planDay(b.dataset.add));
@@ -639,7 +662,7 @@ async function choose(entries, title, back) {
 
 let shopping = null;
 async function shop() {
-  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>${tabs('einkauf')}`;
+  app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>`;
   if (shopping) paintShop();
   await loadShop();
 }
@@ -726,8 +749,14 @@ setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState
 
 /* ---------- Mehr, Papierkorb, Familien-PIN ---------- */
 async function pickList() {
+  if (shopping) paintLists(shopping);
   let s;
   try { s = await api.shopping(); } catch { return; }   // die Meldung dazu steht unter Einkauf
+  const same = shopping && JSON.stringify([s.lists, s.list]) === JSON.stringify([shopping.lists, shopping.list]);
+  shopping = s;
+  if (!same) paintLists(s);
+}
+function paintLists(s) {
   if (!$('#lists') || !s.lists.length) return;
   $('#lists').innerHTML = `<section class="tip plainbox"><h2>Einkaufsliste</h2><label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label></section>`;
   $('#f-list').onchange = async e => {
@@ -736,15 +765,20 @@ async function pickList() {
   };
 }
 
+let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
 async function more() {
   app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
-      <div id="lists"></div><div id="house"></div></main>${tabs('mehr')}`;
+      <div id="lists"></div><div id="house"></div></main>`;
   pickList();
   if (!api.access) return;
-  let a;
-  try { a = await api.access(); } catch (err) { toast(err.message); return; }
+  if (access) paintHouse(access);
+  const before = JSON.stringify(access);
+  try { access = await api.access(); } catch (err) { toast(err.message); return; }
+  if (JSON.stringify(access) !== before) paintHouse(access);
+}
+function paintHouse(a) {
   if (!$('#house')) return;
   $('#house').innerHTML = `
     <section class="tip plainbox"><h2>Familien-PIN</h2><p>${a.pin ? 'Eingeschaltet. Jedes Gerät fragt auf der Website einmal nach der PIN.' : 'Ausgeschaltet. Jeder in eurem WLAN kann auf der Website Rezepte ansehen, ändern und löschen.'}</p>
@@ -950,6 +984,7 @@ const WISHES = {
 };
 const WISH_OPTIONS = ['Bis 30 Minuten', 'Vegetarisch', 'Kindertauglich', 'Wenig Abwasch'];
 const idea = { mode: 'lust', lust: '', da: '', options: [], servings: 4, tweak: '', recipe: null, seen: [], ...store.get('kochbuch-idee') };
+let noService = false;               // zuletzt bekannt: kein KI-Dienst eingerichtet
 let thinking = null;                 // läuft weiter, wenn man den Reiter wechselt
 let ideaError = '';
 const keepIdea = () => store.set('kochbuch-idee', idea);
@@ -987,7 +1022,7 @@ async function think(change = '') {
 
 function ideas() {
   const r = idea.recipe, alert = ideaError ? `<div class="error" role="alert"><p>${esc(ideaError)}</p></div>` : '';
-  const frame = html => { app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>KI-Koch</h1></div></div></header><main class="page idea">${html}</main>${tabs('ki')}`; };
+  const frame = html => { app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>KI-Koch</h1></div></div></header><main class="page idea">${html}</main>`; };
   if (thinking) {
     frame(`<div class="wait" role="status"><div class="stir">${icon('spark')}</div><h2>Ich denke mir etwas aus</h2><p>Das dauert meist unter einer Minute. Du kannst solange weiterblättern.</p><button class="btn" id="stop">Abbrechen</button></div>`);
     $('#stop').onclick = () => { thinking?.abort(); thinking = null; ideas(); };
@@ -995,14 +1030,14 @@ function ideas() {
   }
   if (r) { proposal(r, alert, frame); return; }
   const kind = WISHES[idea.mode];
-  frame(`${alert}<div class="error" id="noai" hidden><p><b>Dafür braucht Home Assistant einen KI-Dienst.</b> Richte ihn unter Einstellungen &gt; Geräte &amp; Dienste ein, zum Beispiel Anthropic, Google Gemini oder OpenAI.</p></div>
+  frame(`${alert}<div class="error" id="noai" ${noService ? '' : 'hidden'}><p><b>Dafür braucht Home Assistant einen KI-Dienst.</b> Richte ihn unter Einstellungen &gt; Geräte &amp; Dienste ein, zum Beispiel Anthropic, Google Gemini oder OpenAI.</p></div>
     <form id="wish"><div class="chips wrapd" role="group" aria-label="Womit soll es losgehen?">${Object.entries(WISHES).map(([k, w]) => `<button type="button" class="chip" data-mode="${k}" aria-pressed="${k === idea.mode}">${w.name}</button>`).join('')}</div>
       <label class="f" for="f-wish"><span>${kind.label}</span><textarea id="f-wish" rows="4" maxlength="1500" placeholder="${kind.ph}">${esc(idea[idea.mode])}</textarea></label>
       <fieldset><legend>Vorgaben</legend><div class="chips wrapd">${WISH_OPTIONS.map(o => `<button type="button" class="chip" data-option="${o}" aria-pressed="${idea.options.includes(o)}">${o}</button>`).join('')}</div></fieldset>
       <fieldset><legend>Für wie viele?</legend>${stepper}</fieldset>
       <button class="btn main wide">${icon('spark')}Rezept vorschlagen</button></form>
     <p class="hint">Deine Eingabe und eure Vorräte gehen an den KI-Dienst, der in Home Assistant eingerichtet ist. Eure Rezepte bleiben hier.</p>`);
-  api.canCook().then(ok => { if ($('#noai')) $('#noai').hidden = ok; }).catch(() => {});
+  api.canCook().then(ok => { noService = !ok; if (location.hash === '#ki' && $('#noai')) $('#noai').hidden = ok; }).catch(() => {});
   const count = () => { $('#p-count').textContent = idea.servings === 1 ? '1 Portion' : `${idea.servings} Portionen`; $('#p-less').disabled = idea.servings <= 1; $('#p-more').disabled = idea.servings >= 20; };
   const step = d => { idea.servings = Math.min(20, Math.max(1, idea.servings + d)); keepIdea(); count(); };
   count();
@@ -1391,7 +1426,9 @@ function edit(original) {
 let last = null;
 function render() {
   const hash = location.hash.slice(1);
-  document.body.classList.toggle('tabbed', !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash));
+  const tabbed = !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash);
+  document.body.classList.toggle('tabbed', tabbed);
+  markTab(hash, tabbed);
   if ($('#ask').open) $('#ask').close();
   if (locked) { lockScreen(); return; }
   const [, planned] = hash.match(/^(?:woche|kauf)-(\d{4}-\d\d-\d\d)$/) || [];
@@ -1399,7 +1436,7 @@ function render() {
   if (last === '') view.scroll = render.y || 0;
   if (kind !== 'koch') stayAwake(false);
   const r = id && find(id);
-  if (id && !r) { if (!loadError) toast('Dieses Rezept gibt es nicht mehr.'); last = ''; history.replaceState({ d: depth }, '', '#'); home(); return; }
+  if (id && !r) { if (!loadError) toast('Dieses Rezept gibt es nicht mehr.'); last = ''; history.replaceState({ d: depth }, '', '#'); render(); return; }
   document.title = r ? `${r.title} – Kochbuch` : 'Kochbuch';
   if (hash !== 'plus') running?.abort();
   if (hash === 'plus') add();
@@ -1417,11 +1454,13 @@ function render() {
   else if (kind === 'koch' && stepsOf(r).length) cook(r);
   else if (r) detail(r);
   else home();
+  reusePhotos();
   const key = kind || planned || ['neu', 'plus', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
 addEventListener('scroll', () => { if (last === '') render.y = scrollY; }, { passive: true });
+history.scrollRestoration = 'manual';   // die Stelle in der Übersicht merkt sich view.scroll
 if (history.state?.d == null) history.replaceState({ d: 0 }, '');
 addEventListener('hashchange', () => { track(); render(); });
 document.addEventListener('visibilitychange', async () => {
@@ -1433,5 +1472,12 @@ document.addEventListener('visibilitychange', async () => {
   await refresh();
   if (hash === location.hash && !$('#ask').open && document.activeElement?.id !== 'q' && before !== state()) render();
 });
-refresh().then(() => { render(); tick(); });
+refresh().then(() => {
+  render(); tick();
+  if (locked) return;
+  // Im Voraus holen, damit Einkauf, Mehr und KI-Koch beim ersten Öffnen nicht leer erscheinen.
+  api.shopping().then(s => { shopping ||= s; }).catch(() => {});
+  api.access?.().then(a => { access ||= a; }).catch(() => {});
+  api.canCook().then(ok => { noService = !ok; }).catch(() => {});
+});
 if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
