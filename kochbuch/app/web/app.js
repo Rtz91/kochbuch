@@ -708,8 +708,8 @@ const AISLES = {
   Kühlregal: 'milch butter margarine sahne schmand quark joghurt skyr kase bergkase parmesan mozzarella feta gouda emmentaler frischkase ricotta mascarpone creme-fraiche creme ei hefe tofu buttermilch kefir pudding pizzateig blatterteig burrata gnocchi',
   Tiefkühl: 'tiefkuhl tk eis pommes fischstabchen tiefkuhlpizza eiswurfel',
   'Backen & Frühstück': 'mehl zucker puderzucker vanillezucker backpulver natron starke speisestarke trockenhefe kakao kuvertüre schokoladenstreusel mandel haselnuss walnuss nuss kokosraspel rosine gelatine vanille marzipan honig marmelade konfiture nutella haferflocke musli cornflakes ahornsirup sirup griess backpapier sauerteig nougat leinsamen sesam',
-  'Nudeln, Reis & Vorrat': 'nudel pasta spaghetti penne lasagneplatte lasagneblatt fusilli tagliatelle reis risotto couscous bulgur quinoa linse kichererbse kidneybohne tomatenmark passata dosentomate thunfisch konserve suppe bruhe gemusebruhe huhnerbruhe kokosmilch polenta olive kaper essiggurke gurkenglas apfelmus sauerkraut maiskolben',
-  'Gewürze, Öl & Soßen': 'salz pfeffer paprikapulver currypulver curry kreuzkummel kummel zimt muskat muskatnuss oregano lorbeer lorbeerblatt kurkuma nelke gewurz olivenol rapsol sonnenblumenol sesamol speiseol ol essig balsamico senf ketchup mayonnaise mayo sojasosse sosse pesto tabasco knoblauchpulver chilipulver chiliflocke',
+  'Nudeln, Reis & Vorrat': 'nudel pasta spaghetti penne lasagneplatte lasagneblatt fusilli tagliatelle reis risotto couscous bulgur quinoa linse kichererbse kidneybohne tomatenmark passata dosentomate thunfisch konserve suppe bruhe tomatensauce tomatensosse apfelmark gemusebruhe huhnerbruhe kokosmilch polenta olive kaper essiggurke gurkenglas apfelmus sauerkraut maiskolben',
+  'Gewürze, Öl & Soßen': 'salz pfeffer paprikapulver currypulver curry kreuzkummel kummel zimt muskat muskatnuss oregano lorbeer lorbeerblatt kurkuma nelke gewurz olivenol rapsol sonnenblumenol sesamol speiseol bratol kokosol kurbiskernol leinol ol essig balsamico senf ketchup mayonnaise mayo sojasosse sosse sauce pesto tabasco knoblauchpulver chilipulver chiliflocke',
   Getränke: 'wasser mineralwasser sprudel saft apfelsaft orangensaft zitronensaft limonade cola bier wein rotwein weisswein sekt kaffee espresso tee schorle hafermilch mandelmilch sojamilch spezi',
   'Süßes & Snacks': 'schokolade keks chips gummibarchen bonbon salzstange cracker riegel lakritz popcorn waffel praline kaugummi',
   'Drogerie & Haushalt': 'klopapier toilettenpapier kuchenrolle taschentuch spulmittel spultab waschmittel weichspuler mullbeutel seife duschgel shampoo zahnpasta zahnburste deo windel feuchttucher schwamm alufolie frischhaltefolie gefrierbeutel batterie putzmittel reiniger creme-dusche kerze serviette katzenfutter hundefutter katzenstreu pflaster entkalker gluhbirne',
@@ -719,6 +719,8 @@ const AISLE_WORDS = Object.entries(AISLES).flatMap(([aisle, words]) => words.spl
 function aisleOf(key, own = {}) {
   if (own[key] && (AISLES[own[key]] || own[key] === REST)) return own[key];
   let best = REST, score = 0;
+  if (/(^| )(tk|tiefkuhl)/.test(key)) return 'Tiefkühl';
+  if (/[a-z]te$/.test(key)) key = 'tee'; // Tigertee, Eistee: sameWord hat das letzte e schon gekürzt
   // Im Deutschen entscheidet das Wortende: Tomatenmark steht nicht beim Gemüse, Kartoffelchips auch nicht.
   key.split(' ').forEach((word, i) => AISLE_WORDS.forEach(([w, aisle]) => {
     const fits = word === w ? 200 : w.length < 4 ? 0 : word.endsWith(w) ? 100 : word.startsWith(w) ? 1 : 0;
