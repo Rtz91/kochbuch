@@ -45,7 +45,7 @@ def current(chosen):
 def call(action, entry, response=False, **data):
     try:
         return importer.home_assistant("POST", f"services/todo/{action}{'?return_response' if response else ''}",
-                                       {"entity_id": entry["id"], **data})
+                                       {"entity_id": entry["id"], **data}, timeout=50)   # Apple Erinnerungen braucht mitunter lange
     except (OSError, ValueError):
         raise ApiError(502, "Home Assistant konnte die Einkaufsliste nicht ändern."
                        if not response else "Die Einkaufsliste konnte nicht gelesen werden.") from None

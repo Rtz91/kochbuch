@@ -608,20 +608,93 @@ function inStock(key, staples) {
   return parts.every(p => have.includes(p));
 }
 
+/* Änderungen an der Einkaufsliste stehen sofort auf dem Bildschirm und gehen danach der Reihe nach an
+   Home Assistant. Hängt dort Apple Erinnerungen dran, dauert jede einige Sekunden, und auch danach kann
+   Home Assistant kurz noch den alten Stand melden. Darum gilt eine Änderung, bis sie dort zu sehen ist. */
+let shopping = null, reported = null, changes = [], sending = Promise.resolve(), lastNew = 0, asked = 0, answered = 0;
+const born = new Map(), idOf = uid => born.get(uid) ?? uid;     // vorläufige Kennung -> die von Home Assistant
+const HOLD = 60000;
+
+const CHANGE = {
+  add: { show: (l, c) => [...l, { uid: c.uid, text: c.text, done: false, wait: !c.sent }] },
+  tick: { show: (l, c) => l.map(i => i.uid === idOf(c.uid) ? { ...i, done: c.done } : i), seen: i => c => !i || i.done === c.done },
+  text: { show: (l, c) => l.map(i => i.uid === idOf(c.uid) ? { ...i, text: c.text } : i), seen: i => c => !i || i.text === c.text },
+  gone: { show: (l, c) => l.filter(i => i.uid !== idOf(c.uid)), seen: i => () => !i },
+};
+function arrived(c) {
+  if (c.kind === 'add') {
+    const taken = new Set(born.values()), item = reported.items.find(i => i.text === c.text && !c.known.has(i.uid) && !taken.has(i.uid));
+    if (item) born.set(c.uid, item.uid);
+    return !!item;
+  }
+  return !!c.sent && CHANGE[c.kind].seen(reported.items.find(i => i.uid === idOf(c.uid)))(c);
+}
+// Baut die sichtbare Liste aus dem gemeldeten Stand und dem, was noch unterwegs ist.
+function overlay() {
+  shopping = { ...reported, items: changes.reduce((l, c) => CHANGE[c.kind].show(l, c), reported.items) };
+}
+async function fetchShopping() {
+  const turn = ++asked, next = await api.shopping();
+  if (turn < answered) return shopping;             // eine später gestellte Frage ist schon beantwortet
+  answered = turn; reported = next;
+  changes = changes.filter(c => !arrived(c) && !(c.sent && Date.now() > c.sent + HOLD));
+  overlay();
+  return shopping;
+}
+const showShop = () => { if (reported) overlay(); if ($('#shop') && shopping) paintShop(); };
+
+// send bekommt nichts und überträgt; news beschreibt, was sich dadurch auf der Liste ändert.
+function change(news, send) {
+  const known = new Set(reported.items.map(i => i.uid));
+  news.forEach(n => { if (n.kind === 'add') n.known = known; });
+  changes = changes.filter(c => c.kind === 'add' || !news.some(n => n.kind === c.kind && idOf(n.uid) === idOf(c.uid))).concat(news);
+  showShop();
+  const run = sending.then(async () => {
+    try { await send(); news.forEach(n => { n.sent = Date.now(); }); } catch (err) {
+      const ok = err.data?.added || 0;
+      news.forEach((n, i) => { if (i < ok) n.sent = Date.now(); });
+      changes = changes.filter(c => c.sent || !news.includes(c));
+      throw err;
+    } finally { showShop(); loadShop(); }
+  });
+  sending = run.catch(() => {});
+  return run;
+}
+// Ein eben erst angelegter Eintrag hat seine richtige Kennung erst, wenn Home Assistant ihn meldet.
+async function realId(uid) {
+  for (let i = 0; uid.startsWith('neu-') && !born.has(uid); i++) {
+    if (i > 15 || !changes.some(c => c.kind === 'add' && c.uid === uid)) throw new Error('Der Eintrag ist noch nicht in Home Assistant angekommen. Versuche es gleich noch einmal.');
+    if (i) await new Promise(ok => setTimeout(ok, 2500));
+    await fetchShopping();
+  }
+  return idOf(uid);
+}
+
 // Schickt Zutaten auf die Liste. Was dort noch offen steht, wird ergänzt statt doppelt eingetragen.
 async function sendToList(items) {
-  const now = await api.shopping();
+  if (!reported) await fetchShopping();
+  if (!shopping.list) throw Object.assign(new Error('Wähle zuerst unter Mehr eine Liste aus.'), { status: 409 });
   const ops = items.map(it => {
     const op = { key: it.key, name: it.name, text: entryText(it.name, it.amount) };
-    const old = now.canTick && now.items.find(o => !o.done && readEntry(o.text).key === it.key);
+    const old = shopping.canTick && shopping.items.find(o => !o.done && readEntry(o.text).key === it.key);
     if (!old) return op;
     const was = readEntry(old.text);
     if (was.loose) return it.amount ? op : { ...op, uid: old.uid, text: old.text };
     it.parts.forEach((n, unit) => addPart(was.parts, unit, n));
     return { ...op, uid: old.uid, text: entryText(was.name, partsText(was.parts)) };
   });
-  await api.shoppingAdd(ops);
-  return ops.filter(o => o.uid).length;
+  const runs = [];
+  // Nicht alles in einer Anfrage: Das iPhone bricht nach einer Minute ohne Antwort ab.
+  for (let i = 0; i < ops.length; i += 20) {
+    const part = ops.slice(i, i + 20);
+    const news = part.map(o => o.uid ? { kind: 'text', uid: o.uid, text: o.text } : { kind: 'add', uid: `neu-${++lastNew}`, text: o.text });
+    runs.push(change(news, async () => {
+      const ready = [];
+      for (const o of part) ready.push(o.uid ? { ...o, uid: await realId(o.uid) } : o);
+      await api.shoppingAdd(ready);
+    }));
+  }
+  return { joined: ops.filter(o => o.uid).length, sent: Promise.all(runs) };
 }
 
 /* Abteilungen in der Reihenfolge, in der man sie in vielen Supermärkten abläuft. */
@@ -655,7 +728,7 @@ async function choose(entries, title, back) {
   const place = location.hash;
   let staples = ['Salz', 'Pfeffer', 'Wasser'];
   // Ohne Verbindung zur Liste geht das Auswählen trotzdem, der Fehler kommt dann beim Hinzufügen.
-  try { shopping = await api.shopping(); staples = shopping.staples; } catch { /* siehe oben */ }
+  try { staples = (await fetchShopping()).staples; } catch { /* siehe oben */ }
   if (location.hash !== place || locked) return;
   const items = shoppingItems(entries).map(it => ({ ...it, home: inStock(it.key, staples) })), many = entries.length > 1;
   mount(`
@@ -669,30 +742,35 @@ async function choose(entries, title, back) {
   paint();
   $('#cancel').onclick = () => goBack(back);
   $('#put').onclick = async () => {
-    const boxes = chosen();
-    $('#put').disabled = true; $('#put').textContent = 'Wird übertragen …';
+    const n = chosen().length, picked = chosen().map(b => items[b.dataset.buy]);
+    $('#put').disabled = true;
     try {
-      const joined = await sendToList(boxes.map(b => items[b.dataset.buy]));
+      const { joined, sent } = await sendToList(picked);
+      sent.catch(err => toast(`Nicht alle Zutaten sind angekommen. ${err.message}`, 'Ansehen', () => go('einkauf')));
       goBack(back);
-      toast(`${boxes.length} ${boxes.length === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste${joined ? `, ${joined} davon ergänzt` : ''}`, 'Ansehen', () => go('einkauf'));
+      toast(`${n} ${n === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste${joined ? `, ${joined} davon ergänzt` : ''}`, 'Ansehen', () => go('einkauf'));
     } catch (err) {
-      // Was schon angekommen ist, soll beim zweiten Versuch nicht doppelt auf die Liste.
-      boxes.slice(0, err.data?.added || 0).forEach(b => { b.checked = false; });
       if ($('#put')) paint();
       if (err.status === 409) toast(err.message, 'Auswählen', () => go('mehr')); else toast(err.message);
     }
   };
 }
 
-let shopping = null;
+let soon = 0;
 async function shop() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>`);
   if (shopping) paintShop();
   await loadShop();
 }
 async function loadShop() {
-  try { const next = await api.shopping(); const same = JSON.stringify(next) === JSON.stringify(shopping); shopping = next; if ($('#shop') && !(same && $('#shop').children.length)) paintShop(); } catch (err) {
-    if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = null; }
+  const before = JSON.stringify(shopping);
+  try {
+    await fetchShopping();
+    if ($('#shop') && !(JSON.stringify(shopping) === before && $('#shop').children.length)) paintShop();
+    clearTimeout(soon);
+    if (changes.some(c => c.sent)) soon = setTimeout(loadShop, 3000);
+  } catch (err) {
+    if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = reported = null; }
   }
 }
 // Apple Erinnerungen gleicht die Home-Assistant-App ab („Reminders Sync“). Von außen anstoßen lässt
@@ -709,7 +787,7 @@ function paintShop() {
   const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
   const row = i => {
     const e = readEntry(i.text);
-    return `<li><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span><b>${esc(e.name)}</b>${e.amount ? ` ${esc(e.amount)}` : ''}</span></label>${!i.done && s.canTick ? `<button class="link" data-change="${esc(i.uid)}" aria-label="${esc(e.name)} ändern">${icon('pen')}</button>` : ''}</li>`;
+    return `<li${i.wait ? ' class="wait"' : ''}><label><input type="checkbox" data-uid="${esc(i.uid)}" ${i.done ? 'checked' : ''} ${s.canTick ? '' : 'disabled'}><span class="tickbox"></span><span><b>${esc(e.name)}</b>${e.amount ? ` ${esc(e.amount)}` : ''}</span></label>${!i.done && s.canTick ? `<button class="link" data-change="${esc(i.uid)}" aria-label="${esc(e.name)} ändern">${icon('pen')}</button>` : ''}</li>`;
   };
   const groups = new Map([...Object.keys(AISLES), REST].map(a => [a, []]));
   open.forEach(i => groups.get(aisleOf(readEntry(i.text).key, s.aisles)).push(i));
@@ -725,28 +803,34 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
       <button class="btn wide" id="stock">Vorräte festlegen</button>${appleButton()}` : ''}`;
   if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
   const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
-  const add = item => act(async () => { if (await sendToList([item])) toast(item.amount ? `${item.name} ergänzt` : `${item.name} steht schon auf der Liste`); });
+  const push = (news, send) => change(news, send).catch(err => toast(err.message));
+  const add = async (item, typed) => {
+    try {
+      const { joined, sent } = await sendToList([item]);
+      if (joined) toast(item.amount ? `${item.name} ergänzt` : `${item.name} steht schon auf der Liste`);
+      await sent;
+    } catch (err) { toast(err.message); if (typed && $('#f-item') && !$('#f-item').value) $('#f-item').value = typed; }
+  };
   if ($('#additem')) $('#additem').onsubmit = e => {
     e.preventDefault();
     const text = $('#f-item').value.trim();
     if (!text) return;
     $('#f-item').value = '';
     const entry = readEntry(text);
-    add({ ...entry, name: upper(entry.name) });
+    add({ ...entry, name: upper(entry.name) }, text);
   };
   $$('[data-often]').forEach(b => b.onclick = () => { b.disabled = true; const { key, name } = often.find(o => o.key === b.dataset.often); add({ key, name, parts: new Map(), amount: '' }); });
   $$('[data-uid]').forEach(b => b.onchange = () => {
-    const item = shopping.items.find(i => i.uid === b.dataset.uid);
-    if (item) item.done = b.checked;
-    act(() => api.shoppingTick(b.dataset.uid, b.checked)); paintShop();
+    const uid = b.dataset.uid, done = b.checked;
+    push([{ kind: 'tick', uid, done }], async () => api.shoppingTick(await realId(uid), done));
   });
-  $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), act));
-  if ($('#clear')) $('#clear').onclick = () => act(() => api.shoppingClear());
+  $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), push));
+  if ($('#clear')) $('#clear').onclick = () => push(done.map(i => ({ kind: 'gone', uid: i.uid })), () => api.shoppingClear());
   if ($('#stock')) $('#stock').onclick = () => stock(act);
   if ($('#applehelp')) $('#applehelp').onclick = appleHelp;
 }
 
-async function changeItem(item, act) {
+async function changeItem(item, push) {
   const e = readEntry(item.text), aisle = aisleOf(e.key, shopping.aisles);
   const done = await sheet(`<h2>Eintrag ändern</h2><form id="cform"><div class="two"><label class="f" for="f-cname"><span>Was</span><input id="f-cname" maxlength="120" autocomplete="off" required value="${esc(e.name)}"></label><label class="f" for="f-camount"><span>Menge</span><input id="f-camount" maxlength="40" autocomplete="off" placeholder="500 g" value="${esc(e.amount)}"></label></div>
     <label class="f" for="f-caisle"><span>Abteilung</span><select id="f-caisle">${[...Object.keys(AISLES), REST].map(a => `<option ${a === aisle ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
@@ -754,13 +838,16 @@ async function changeItem(item, act) {
     $('form', box).onsubmit = ev => { ev.preventDefault(); const name = $('#f-cname').value.trim(); if (name) close({ name, amount: $('#f-camount').value.trim().replace(/[()]/g, ''), aisle: $('#f-caisle').value }); };
     if ($('#gone')) $('#gone').onclick = () => close('weg');
   });
-  if (done === 'weg') act(() => api.shoppingRemove(item.uid));
-  else if (done) act(async () => {
-    const text = entryText(done.name, done.amount);
-    if (text !== item.text) await api.shoppingRename(item.uid, text);
-    const key = keyOf(done.name);
-    if (done.aisle !== aisleOf(key, shopping.aisles)) await api.shoppingAisle(key, done.aisle);
-  });
+  if (done === 'weg') push([{ kind: 'gone', uid: item.uid }], async () => api.shoppingRemove(await realId(item.uid)));
+  else if (done) {
+    const text = entryText(done.name, done.amount), key = keyOf(done.name);
+    if (done.aisle !== aisleOf(key, shopping.aisles)) {
+      reported.aisles = { ...reported.aisles, [key]: done.aisle };
+      showShop();
+      api.shoppingAisle(key, done.aisle).catch(err => toast(err.message));
+    }
+    if (text !== item.text) push([{ kind: 'text', uid: item.uid, text }], async () => api.shoppingRename(await realId(item.uid), text));
+  }
 }
 
 async function stock(act) {
@@ -786,9 +873,9 @@ setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState
 async function pickList() {
   if (shopping) paintLists(shopping);
   let s;
-  try { s = await api.shopping(); } catch { return; }   // die Meldung dazu steht unter Einkauf
-  const same = shopping && JSON.stringify([s.lists, s.list]) === JSON.stringify([shopping.lists, shopping.list]);
-  shopping = s;
+  const before = shopping;
+  try { s = await fetchShopping(); } catch { return; }   // die Meldung dazu steht unter Einkauf
+  const same = before && JSON.stringify([s.lists, s.list]) === JSON.stringify([before.lists, before.list]);
   if (!same) paintLists(s);
 }
 function paintLists(s) {
@@ -796,7 +883,7 @@ function paintLists(s) {
   $('#lists').innerHTML = `<section class="tip plainbox"><h2>Einkaufsliste</h2><label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label></section>`;
   $('#f-list').onchange = async e => {
     if (!e.target.value) return;
-    try { await api.shoppingList(e.target.value); shopping = null; toast('Liste gewählt'); } catch (err) { toast(err.message); pickList(); }
+    try { const id = e.target.value; await sending; await api.shoppingList(id); shopping = reported = null; changes = []; toast('Liste gewählt'); } catch (err) { toast(err.message); pickList(); }
   };
 }
 
@@ -1514,7 +1601,7 @@ refresh().then(() => {
   render(); tick();
   if (locked) return;
   // Im Voraus holen, damit Einkauf, Mehr und KI-Koch beim ersten Öffnen nicht leer erscheinen.
-  api.shopping().then(s => { shopping ||= s; }).catch(() => {});
+  fetchShopping().catch(() => {});
   api.access?.().then(a => { access ||= a; }).catch(() => {});
   api.canCook().then(ok => { noService = !ok; }).catch(() => {});
 });
