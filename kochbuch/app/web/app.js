@@ -3,6 +3,7 @@
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
    #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #mehr, #papierkorb */
 
+if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -29,7 +30,6 @@ Object.assign(ICONS, {
   star: 'M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z',
   trash: 'M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500',
   spark: 'M10.500 5l1.900 5.100 5.100 1.900-5.100 1.900-1.900 5.100-1.900-5.100L3.500 12l5.100-1.900zM18.500 3.500v5M16 6h5M18.500 16.500v4M16.500 18.500h4',
-  sync: 'M19.500 9.500A8 8 0 005.200 8M4.500 4.500V8.500H8.500M4.500 14.500A8 8 0 0018.800 16M19.500 19.500V15.500H15.500',
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3',
   save: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
 });
@@ -74,6 +74,7 @@ const serverApi = {
   shoppingStaples(staples) { return this.call('PUT', 'api/shopping/staples', { staples }); },
   shoppingAisle(key, aisle) { return this.call('PUT', 'api/shopping/aisle', { key, aisle }); },
   shoppingTick(uid, done) { return this.call('PATCH', 'api/shopping', { uid, done }); },
+  shoppingRefresh() { return this.call('POST', 'api/shopping/refresh'); },
   shoppingClear() { return this.call('DELETE', 'api/shopping/done'); },
   shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
   access() { return this.call('GET', 'api/access'); },
@@ -761,6 +762,12 @@ async function shop() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Einkauf</h1></div></div></header><main class="page" id="shop"></main>`);
   if (shopping) paintShop();
   await loadShop();
+  askAgain();
+}
+// Was jemand in Apple Erinnerungen geändert hat, holt Home Assistant von sich aus nur alle fünf Minuten.
+async function askAgain() {
+  if (location.hash !== '#einkauf' || document.visibilityState !== 'visible' || locked || !shopping?.list) return;
+  try { if ((await api.shoppingRefresh?.())?.fresh) await loadShop(); } catch { /* der letzte bekannte Stand bleibt stehen */ }
 }
 async function loadShop() {
   const before = JSON.stringify(shopping);
@@ -773,16 +780,6 @@ async function loadShop() {
     if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = reported = null; }
   }
 }
-// Apple Erinnerungen gleicht die Home-Assistant-App ab („Reminders Sync“). Von außen anstoßen lässt
-// sie sich nur, indem man sie öffnet: Dann beginnt der Abgleich nach etwa einer Sekunde von selbst.
-const APPLE = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-const appleButton = () => !APPLE ? '' : window === top
-  ? `<a class="btn wide" id="apple" href="homeassistant://">${icon('sync')}Mit Apple Erinnerungen abgleichen</a><p class="hint">Öffnet kurz die Home-Assistant-App, dort startet der Abgleich von selbst.</p>`
-  : `<button class="btn wide" id="applehelp">${icon('sync')}Abgleich mit Apple Erinnerungen</button>`;
-const appleHelp = () => sheet(`<h2>Abgleich mit Apple</h2><p>In der Home-Assistant-App kann das Kochbuch den Abgleich nicht selbst starten. Stell dort einmal ein, dass sie bei geöffneter App jede Minute nachsieht:</p>
-  <p class="hint">Einstellungen &gt; Companion App &gt; Reminders Sync. Wähle bei „Check Home Assistant every“ eine Minute. Der Name kann auf Deutsch anders lauten.</p>
-  <p class="hint">Sofort geht es dort mit „Sync now“ oder wenn du die App kurz verlässt und wieder öffnest.</p><div class="row"><button class="btn main" data-close>Verstanden</button></div>`, () => {});
-
 function paintShop() {
   const s = shopping, open = s.items.filter(i => !i.done), done = s.items.filter(i => i.done), typed = $('#f-item')?.value || '', focus = document.activeElement?.id === 'f-item';
   const row = i => {
@@ -800,7 +797,7 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
       ${often.length ? `<h2 class="aisle">Oft gekauft</h2><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
       ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
       ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
-      <button class="btn wide" id="stock">Vorräte festlegen</button>${appleButton()}` : ''}`;
+      <button class="btn wide" id="stock">Vorräte festlegen</button>` : ''}`;
   if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
   const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
   const push = (news, send) => change(news, send).catch(err => toast(err.message));
@@ -827,7 +824,6 @@ ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Ho
   $$('[data-change]').forEach(b => b.onclick = () => changeItem(shopping.items.find(i => i.uid === b.dataset.change), push));
   if ($('#clear')) $('#clear').onclick = () => push(done.map(i => ({ kind: 'gone', uid: i.uid })), () => api.shoppingClear());
   if ($('#stock')) $('#stock').onclick = () => stock(act);
-  if ($('#applehelp')) $('#applehelp').onclick = appleHelp;
 }
 
 async function changeItem(item, push) {
@@ -868,6 +864,8 @@ async function stock(act) {
 }
 // Im Laden sehen alle Handys denselben Stand.
 setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState === 'visible' && !locked && !$('#ask').open) loadShop(); }, 15000);
+setInterval(askAgain, 60000);
+document.addEventListener('visibilitychange', askAgain);
 
 /* ---------- Mehr, Papierkorb, Familien-PIN ---------- */
 async function pickList() {

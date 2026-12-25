@@ -46,7 +46,9 @@ Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und B
 
 ### Abgleich mit Apple Erinnerungen
 
-Den Abgleich macht die Home-Assistant-App auf dem iPhone unter **Einstellungen > Companion App > Reminders Sync**. Er läuft, sobald die App geöffnet wird. Auf der Website des Kochbuchs öffnet der Knopf **Mit Apple Erinnerungen abgleichen** unter **Einkauf** deshalb kurz diese App. Benutzt du das Kochbuch in der App selbst, stelle dort bei **Check Home Assistant every** eine Minute ein.
+Füge in Home Assistant (ab 2026.10, besser 2026.11) unter **Einstellungen > Geräte & Dienste** die Integration **Apple iCloud** hinzu und wähle dann im Kochbuch unter **Mehr** die gewünschte Liste. Schalte **Reminders Sync** in der Home-Assistant-App aus, sonst können Einträge doppelt erscheinen.
+
+Was du im Kochbuch änderst, geht sofort an Apple. In der Gegenrichtung fragt Home Assistant von sich aus alle fünf Minuten nach. Ist **Einkauf** geöffnet, stößt das Kochbuch das beim Öffnen und danach jede Minute an.
 
 ## Wochenplan
 

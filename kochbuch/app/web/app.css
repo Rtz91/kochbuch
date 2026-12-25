@@ -6,6 +6,9 @@
   --beet:light-dark(#8a1246,#7a0e3c);--beet-ink:light-dark(#8a1246,#ff9fc4);
   --yolk:#ffc629;--herb:#cfe3a0;--on-yolk:#2a0a19;--bad:light-dark(#b3141c,#ff9b94);
   --gut:max(18px,env(safe-area-inset-left),env(safe-area-inset-right));--head:Gabarito,ui-rounded,system-ui,sans-serif}
+/* Ränder für Kamera und Home-Balken. In der Seitenleiste hält Home Assistant sie schon selbst frei. */
+:root{--above:env(safe-area-inset-top);--below:env(safe-area-inset-bottom)}
+:root.framed{--above:0px;--below:0px}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{height:100%;-webkit-text-size-adjust:100%}
@@ -26,7 +29,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .round.on svg{fill:currentColor}
 
 /* Übersicht */
-.top{background:var(--beet);color:#fff;padding:calc(20px + env(safe-area-inset-top)) var(--gut) 20px}
+.top{background:var(--beet);color:#fff;padding:calc(20px + var(--above)) var(--gut) 20px}
 .top>div,.wrap{max-width:1200px;margin:auto}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .bar h1{font-size:clamp(36px,9vw,52px);letter-spacing:-.02em}
@@ -40,7 +43,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .chip{flex:none;min-height:44px;padding:0 17px;border:0;border-radius:22px;background:var(--field);font-weight:600;display:inline-flex;align-items:center}
 .chip[aria-pressed=true]{background:var(--herb);color:#22330a}
 .chips.wrapd{flex-wrap:wrap;padding:0}
-.list{padding:0 var(--gut) calc(110px + env(safe-area-inset-bottom))}
+.list{padding:0 var(--gut) calc(110px + var(--below))}
 .note{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between;color:var(--soft);font-size:15px;margin-bottom:12px}
 .link{border:0;background:none;padding:10px 0;color:var(--beet-ink);font-weight:650;text-decoration:underline;text-underline-offset:3px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,158px),1fr));gap:22px 14px}
@@ -59,7 +62,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .blank{width:100%;height:100%;display:grid;place-items:center;font:800 min(38cqw,190px)/1 var(--head);container-type:inline-size;position:relative;overflow:hidden}
 .blank b{font:800 44cqw/1 var(--head);position:relative}
 .blank::before{content:"";position:absolute;width:78cqw;height:78cqw;border-radius:50%;border:4cqw solid currentColor;opacity:.16}
-.fab{position:fixed;z-index:5;right:var(--gut);bottom:calc(20px + env(safe-area-inset-bottom));min-height:58px;border-radius:29px;padding:0 24px 0 18px;font-size:17px;box-shadow:0 6px 22px #2a0a1955}
+.fab{position:fixed;z-index:5;right:var(--gut);bottom:calc(20px + var(--below));min-height:58px;border-radius:29px;padding:0 24px 0 18px;font-size:17px;box-shadow:0 6px 22px #2a0a1955}
 .empty{padding:48px 0;text-align:center;max-width:36ch;margin:auto}.empty h2{font-size:28px;margin-bottom:10px}.empty .btn{margin-top:18px}
 .error{background:var(--field);border-radius:18px;padding:16px 18px;margin-bottom:16px}
 
@@ -67,9 +70,9 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .hero{position:relative;height:min(56vh,440px);background:var(--field);overflow:hidden}
 .hero>img{width:100%;height:100%;object-fit:cover}
 .hero .blank b{font-size:200px}.hero .blank::before{width:360px;height:360px;border-width:18px}
-.over{position:absolute;z-index:2;inset:calc(12px + env(safe-area-inset-top)) var(--gut) auto;display:flex;gap:10px}.over .gap{flex:1}
+.over{position:absolute;z-index:2;inset:calc(12px + var(--above)) var(--gut) auto;display:flex;gap:10px}.over .gap{flex:1}
 .over .round{box-shadow:0 2px 12px #0003}
-.rec{padding:24px var(--gut) calc(120px + env(safe-area-inset-bottom))}
+.rec{padding:24px var(--gut) calc(120px + var(--below))}
 .rec h1{font-size:clamp(32px,8vw,50px);letter-spacing:-.015em}
 .rec .intro{font-size:18px;color:var(--soft);margin-top:10px;max-width:60ch;white-space:pre-line}
 .facts{display:flex;flex-wrap:wrap;gap:12px 30px;margin:20px 0 0;padding:0}
@@ -98,7 +101,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 
 /* Kochansicht */
 .cook{position:fixed;inset:0;z-index:20;background:#5f0a2f;color:#fff;display:flex;flex-direction:column}
-.cook header{display:flex;align-items:center;gap:12px;padding:calc(12px + env(safe-area-inset-top)) var(--gut) 8px}
+.cook header{display:flex;align-items:center;gap:12px;padding:calc(12px + var(--above)) var(--gut) 8px}
 .cook header p{flex:1;font-weight:650;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prog{display:flex;gap:5px;padding:4px var(--gut)}.prog i{flex:1;height:6px;border-radius:3px;background:#ffffff38}.prog i.on{background:var(--yolk)}
 .slides{flex:1;min-height:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior:contain}
@@ -110,11 +113,11 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .slides .need{list-style:none;padding:0;margin:26px 0 0;display:flex;flex-wrap:wrap;gap:8px}
 .slides .need li{background:#ffffff1f;border-radius:16px;padding:7px 14px;font-size:18px}
 .cook .ing label{border-color:#ffffff2e;font-size:19px}
-.cook footer{display:flex;gap:10px;padding:10px var(--gut) calc(16px + env(safe-area-inset-bottom))}
+.cook footer{display:flex;gap:10px;padding:10px var(--gut) calc(16px + var(--below))}
 .cook footer .btn{min-height:62px;border-radius:31px;font-size:18px;background:#ffffff24;color:#fff;padding:0 22px}
 .cook footer .main{flex:1;background:var(--yolk);color:var(--on-yolk)}
 .cook .round{background:#ffffff24;color:#fff}
-#timers{position:fixed;z-index:30;left:var(--gut);right:var(--gut);bottom:calc(92px + env(safe-area-inset-bottom));display:grid;gap:8px;max-width:460px;margin:auto;pointer-events:none}
+#timers{position:fixed;z-index:30;left:var(--gut);right:var(--gut);bottom:calc(92px + var(--below));display:grid;gap:8px;max-width:460px;margin:auto;pointer-events:none}
 .timer{pointer-events:auto;display:flex;align-items:center;gap:12px;background:var(--herb);color:#22330a;border-radius:22px;padding:8px 8px 8px 18px;box-shadow:0 6px 22px #0005}
 .timer span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.timer b{font:750 24px/1 var(--head);font-variant-numeric:tabular-nums}
 .timer button{min-height:44px;border:0;border-radius:18px;background:#fff;padding:0 15px;font-weight:650;color:#22330a}
@@ -122,7 +125,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 
 /* Bearbeiten */
 .edit{padding:0 var(--gut) 40px;max-width:760px;margin:auto}
-.ehead{position:sticky;top:0;z-index:4;background:var(--beet);color:#fff;padding:calc(10px + env(safe-area-inset-top)) var(--gut) 10px}
+.ehead{position:sticky;top:0;z-index:4;background:var(--beet);color:#fff;padding:calc(10px + var(--above)) var(--gut) 10px}
 .ehead>div{max-width:724px;margin:auto;display:flex;align-items:center;gap:12px}.ehead h1{flex:1;font-size:22px}
 .photo{display:grid;place-items:center;position:relative;width:100%;aspect-ratio:16/10;border-radius:24px;overflow:hidden;background:var(--herb);color:#22330a;margin:20px 0 8px;cursor:pointer;font-weight:650;text-align:center}
 .photo span{display:grid;justify-items:center;gap:8px}.photo span svg{width:44px;height:44px}
@@ -144,7 +147,7 @@ fieldset{border:0;padding:0;margin:22px 0 0}
 .read ol{margin:4px 0;padding-left:22px}
 .save{display:flex;gap:10px;margin-top:30px}.save .main{flex:1}
 
-#toast{position:fixed;z-index:40;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 32px)}
+#toast{position:fixed;z-index:40;left:50%;transform:translateX(-50%);bottom:calc(92px + var(--below));width:max-content;max-width:calc(100vw - 32px)}
 #toast div{display:flex;align-items:center;gap:16px;background:#2a0a19;color:#fff;border:1px solid #ffffff30;border-radius:22px;padding:10px 20px;min-height:52px}
 #toast button{border:0;background:none;color:var(--yolk);font-weight:700;min-height:40px}
 dialog{border:0;border-radius:26px;padding:26px;max-width:min(420px,calc(100vw - 36px));background:var(--bg);color:var(--ink)}
@@ -164,7 +167,7 @@ dialog::backdrop{background:#2a0a19b0}dialog h2{font-size:25px;margin-bottom:8px
 
 /* Pizzateig-Rechner */
 .bar .gap{flex:1}
-.dough{position:sticky;z-index:3;top:calc(66px + env(safe-area-inset-top));margin:0 calc(-1*var(--gut));padding:16px var(--gut);background:var(--beet);color:#fff}
+.dough{position:sticky;z-index:3;top:calc(66px + var(--above));margin:0 calc(-1*var(--gut));padding:16px var(--gut);background:var(--beet);color:#fff}
 .dough dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:12px 14px;margin:0}
 .dough dt{font-size:15px;opacity:.85}.dough dd{margin:0;font:750 27px/1.1 var(--head);color:var(--yolk);white-space:nowrap}
 .dough p{font-size:15px;margin-top:10px}
@@ -172,14 +175,14 @@ dialog::backdrop{background:#2a0a19b0}dialog h2{font-size:25px;margin-bottom:8px
 .chip:disabled{opacity:.4;cursor:default}
 
 /* Bereiche unten */
-.tabs{position:fixed;z-index:6;inset:auto 0 0;display:flex;justify-content:center;background:var(--bg);border-top:1px solid var(--line);padding:6px var(--gut) calc(6px + env(safe-area-inset-bottom))}
+.tabs{position:fixed;z-index:6;inset:auto 0 0;display:flex;justify-content:center;background:var(--bg);border-top:1px solid var(--line);padding:6px var(--gut) calc(6px + var(--below))}
 .tabs a{flex:1;max-width:130px;display:grid;justify-items:center;gap:1px;padding:6px 0 4px;color:var(--soft);text-decoration:none;font-size:13px;font-weight:650;border-radius:16px}
 .tabs a[aria-current]{color:var(--beet-ink)}.tabs a[aria-current] svg{stroke-width:2.8}
-.tabbed .fab{bottom:calc(84px + env(safe-area-inset-bottom))}
-.tabbed #timers,.tabbed #toast{bottom:calc(154px + env(safe-area-inset-bottom))}
-.tabbed .list{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
+.tabbed .fab{bottom:calc(84px + var(--below))}
+.tabbed #timers,.tabbed #toast{bottom:calc(154px + var(--below))}
+.tabbed .list{padding-bottom:calc(170px + var(--below))}
 .slim .bar h1{font-size:34px}.slim>div{max-width:724px}
-.page{max-width:760px;margin:auto;padding:16px var(--gut) calc(150px + env(safe-area-inset-bottom))}
+.page{max-width:760px;margin:auto;padding:16px var(--gut) calc(150px + var(--below))}
 .lead{font:700 21px/1.25 var(--head);margin-top:22px}
 
 /* Bewertungen */
@@ -225,7 +228,7 @@ dialog .chips{margin-top:14px}dialog .serv{margin:18px 0 0}dialog fieldset .chip
 .buy label:has(:focus-visible){outline:3px solid var(--yolk)}
 .buy:not(.live) label:not(:has(:checked)){color:var(--soft)}.buy:not(.live) label:not(:has(:checked)) b{font-weight:500;text-decoration:line-through}
 .buy.done label{color:var(--soft);text-decoration:line-through}
-.stick{position:sticky;bottom:0;background:var(--bg);padding:2px 0 calc(14px + env(safe-area-inset-bottom));margin-top:10px}
+.stick{position:sticky;bottom:0;background:var(--bg);padding:2px 0 calc(14px + var(--below));margin-top:10px}
 .additem{display:flex;gap:10px;align-items:center;margin-top:4px}.additem input{flex:1;border:0;border-radius:26px;background:var(--field);min-height:52px;padding:0 20px;font-size:17px}
 .additem .round{width:52px;height:52px;background:var(--yolk);color:var(--on-yolk);flex:none}
 .page .note{margin:26px 0 0}
@@ -241,7 +244,7 @@ dialog .chips{margin-top:14px}dialog .serv{margin:18px 0 0}dialog fieldset .chip
 .lock input{text-align:center;font-size:26px;letter-spacing:.25em;background:#fff;color:#2a0a19}.lock .hint{color:#fff;opacity:.85;margin-top:18px}#wrong{min-height:26px;margin-top:10px;font-weight:650;color:var(--yolk)}
 @media print{.tabs,.rated .btn{display:none!important}}
 /* Laufende Timer sitzen unten, Hinweise weichen dann nach oben aus. */
-body:has(.timer) #toast{bottom:auto;top:calc(14px + env(safe-area-inset-top))}
+body:has(.timer) #toast{bottom:auto;top:calc(14px + var(--above))}
 
 .aisle{font-size:16px;color:var(--beet-ink);margin-top:24px}.aisle+.buy{margin-top:0}
 .live li{display:flex;align-items:center;border-bottom:1px solid var(--line)}.live label{flex:1;border:0}

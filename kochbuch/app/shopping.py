@@ -1,5 +1,7 @@
 """Einkaufsliste: benutzt eine To-do-Liste aus Home Assistant, das Kochbuch speichert keine eigene."""
 import re
+import threading
+import time
 
 import importer
 from errors import ApiError
@@ -64,6 +66,24 @@ def overview(chosen):
             # Umbenennen und Abhaken sind in Home Assistant dieselbe Fähigkeit.
             "canTick": bool(entry and entry["features"] & UPDATE),
             "canClear": bool(entry and entry["features"] & DELETE), "items": items}
+
+
+REFRESH_EVERY = 30   # Sekunden, für alle Handys zusammen
+refreshed, refresh_lock = {}, threading.Lock()
+
+
+def refresh(chosen):
+    """Lässt Home Assistant sofort bei Apple Erinnerungen und ähnlichen Diensten nachsehen, sonst geschieht das nur alle fünf Minuten."""
+    entry = current(chosen)
+    with refresh_lock:
+        if time.monotonic() - refreshed.get(entry["id"], -REFRESH_EVERY) < REFRESH_EVERY:
+            return False
+        refreshed[entry["id"]] = time.monotonic()
+    try:
+        importer.home_assistant("POST", "services/homeassistant/update_entity", {"entity_id": entry["id"]}, timeout=50)
+    except (OSError, ValueError):
+        raise ApiError(502, "Home Assistant antwortet gerade nicht.") from None
+    return True
 
 
 def add(chosen, items):

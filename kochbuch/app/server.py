@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.13.2"
+VERSION = "0.13.3"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -833,6 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                             "SET count=count+1, last=excluded.last, name=excluded.name",
                             [(i["key"], i["name"], now()) for i in items[:done] if i["key"] and i["name"]])
                 self.reply(200, {"added": done})
+            case ("POST", "api", "shopping", "refresh"):
+                self.reply(200, {"fresh": shopping.refresh(chosen)})
             case ("PATCH", "api", "shopping"):
                 uid = text(raw.get("uid"), 500)
                 if "text" in raw:
