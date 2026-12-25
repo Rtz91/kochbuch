@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="app.css">
-<script>try{const t=JSON.parse(localStorage.getItem('look'));if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>if(navigator.standalone)document.documentElement.classList.add('solo');try{const t=JSON.parse(localStorage.getItem('look'));if(t)document.documentElement.dataset.theme=t}catch{}</script>
 </head>
 <body>
 <div id="app"><p class="boot">Kochbuch wird geöffnet</p></div>

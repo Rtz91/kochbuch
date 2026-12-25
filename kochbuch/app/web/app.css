@@ -12,6 +12,9 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{height:100%;-webkit-text-size-adjust:100%}
+/* Vom Homescreen geöffnet rechnet iOS die Seite um die Statusleiste zu kurz (WebKit 301108), die Leiste unten schwebt dann.
+   Ist die Seite so hoch wie der Bildschirm, nutzt iOS die ganze Fläche. */
+.solo{min-height:min(100lvh,calc(100% + env(safe-area-inset-top)))}
 body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:var(--head);line-height:1.08;margin:0;font-weight:750;text-wrap:balance;overflow-wrap:break-word}
 p{margin:0}img{display:block;max-width:100%}
@@ -175,7 +178,7 @@ dialog::backdrop{background:#15181ab0}dialog h2{font-size:25px;margin-bottom:8px
 .chip:disabled{opacity:.4;cursor:default}
 
 /* Bereiche unten */
-.tabs{position:fixed;z-index:6;inset:auto 0 0;display:flex;justify-content:center;background:var(--bg);border-top:1px solid var(--line);padding:6px var(--gut) calc(6px + var(--below))}
+.tabs{position:fixed;z-index:6;inset:auto 0 0;display:flex;justify-content:center;background:var(--bg);border-top:1px solid var(--line);padding:6px var(--gut) max(6px,calc(var(--below) - 8px))}
 .tabs a{flex:1;max-width:130px;display:grid;justify-items:center;gap:1px;padding:6px 0 4px;color:var(--soft);text-decoration:none;font-size:13px;font-weight:650;border-radius:16px}
 .tabs a[aria-current]{color:var(--brand-ink)}.tabs a[aria-current] svg{stroke-width:2.8}
 .tabbed .fab{bottom:calc(84px + var(--below))}
