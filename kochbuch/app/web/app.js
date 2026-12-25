@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #mehr, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -87,11 +87,12 @@ const serverApi = {
   url: name => name.startsWith('beispiele/') ? `${name}?2` : `bilder/${name}`,
   async canRead() { return (await this.call('GET', 'api/import')).ki; },
   // Liefert einen Vorschlag, gespeichert wird erst nach dem Prüfen.
-  async read({ images = [], text = '' }, signal) {
+  async read({ images = [], text = '' }, signal, what = 'import') {
     const names = [];
     for (const blob of images) names.push(await this.upload(blob));
-    return this.wait(await this.call('POST', 'api/import', { images: names, text }), signal);
+    return this.wait(await this.call('POST', `api/${what}`, { images: names, text }), signal);
   },
+  readList(material, signal) { return this.read(material, signal, 'lists'); },
   async canCook() { return (await this.call('GET', 'api/import')).ideen; },
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
   async wait({ job }, signal) {
@@ -744,18 +745,91 @@ async function choose(entries, title, back) {
   paint();
   $('#cancel').onclick = () => goBack(back);
   $('#put').onclick = async () => {
-    const n = chosen().length, picked = chosen().map(b => items[b.dataset.buy]);
     $('#put').disabled = true;
-    try {
-      const { joined, sent } = await sendToList(picked);
-      sent.catch(err => toast(`Nicht alle Zutaten sind angekommen. ${err.message}`, 'Ansehen', () => go('einkauf')));
-      goBack(back);
-      toast(`${n} ${n === 1 ? 'Zutat ist' : 'Zutaten sind'} auf der Liste${joined ? `, ${joined} davon ergänzt` : ''}`, 'Ansehen', () => go('einkauf'));
-    } catch (err) {
-      if ($('#put')) paint();
-      if (err.status === 409) toast(err.message, 'Auswählen', () => go('mehr')); else toast(err.message);
-    }
+    if (!await putOnList(chosen().map(b => items[b.dataset.buy]), back, ['Zutat', 'Zutaten']) && $('#put')) paint();
   };
+}
+
+// Schickt eine Auswahl auf die Liste, geht zurück und sagt Bescheid.
+async function putOnList(picked, back, [one, many]) {
+  try {
+    const { joined, sent } = await sendToList(picked), n = picked.length;
+    sent.catch(err => toast(`Nicht alle ${many} sind angekommen. ${err.message}`, 'Ansehen', () => go('einkauf')));
+    goBack(back);
+    toast(`${n} ${n === 1 ? `${one} ist` : `${many} sind`} auf der Liste${joined ? `, ${joined} davon ergänzt` : ''}`, 'Ansehen', () => go('einkauf'));
+    return true;
+  } catch (err) {
+    if (err.status === 409) toast(err.message, 'Auswählen', () => go('mehr')); else toast(err.message);
+    return false;
+  }
+}
+
+/* ---------- Einkaufszettel, Screenshot oder Text auswerten ---------- */
+let slip = null;                     // erkannte Zeilen, bis sie auf der Liste sind
+const SNAPS = 4;
+function slipFrame(html) {
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Zettel auswerten</h1></div></header><main class="edit" id="slip">${html}</main>`);
+  $('#cancel').onclick = () => { slip = null; goBack('einkauf'); };
+}
+function readSlip(problem = '', typed = '') {
+  running?.abort();
+  if (slip) { checkSlip(); return; }
+  slipFrame(`${problem ? `<div class="error" role="alert" style="margin:18px 0 0"><p>${esc(problem)}</p></div>` : ''}
+    <label class="photo snap">${icon('camera')}<b>Foto oder Screenshot</b><small>Ein Einkaufszettel, ein Chat oder eine Liste aus einer anderen App. Bis zu ${SNAPS} Bilder.</small><input type="file" id="f-snap" accept="image/*" multiple aria-label="Bilder auswerten"></label>
+    <div class="error" id="noai" hidden><p><b>Bilder brauchen einen KI-Dienst, der sie lesen kann.</b> Richte ihn in Home Assistant unter Einstellungen &gt; Geräte &amp; Dienste ein. Text mit einem Artikel pro Zeile geht auch ohne.</p></div>
+    <form id="paste"><label class="f" for="f-paste"><span>Oder Text einfügen</span><textarea id="f-paste" rows="4" maxlength="8000" placeholder="Zum Beispiel: Bring bitte 2 l Milch, Brot und 6 Eier mit">${esc(typed)}</textarea></label><button class="btn main wide">Auswerten</button></form>
+    <p class="hint">Bild oder Text gehen an den KI-Dienst, der in Home Assistant eingerichtet ist. Du prüfst die Artikel, bevor sie auf die Liste kommen.</p>`);
+  api.canRead().then(ok => { if ($('#slip') && $('#noai')) $('#noai').hidden = ok; }).catch(() => {});
+  $('#f-snap').onchange = e => {
+    const files = [...e.target.files];
+    if (files.length > SNAPS) toast(`Ich nehme die ersten ${SNAPS} Bilder.`);
+    if (files.length) scanSlip(files.slice(0, SNAPS), '');
+  };
+  $('#paste').onsubmit = e => {
+    e.preventDefault();
+    const text = $('#f-paste').value.trim();
+    if (text) scanSlip([], text); else { toast('Füge zuerst einen Text ein.'); $('#f-paste').focus(); }
+  };
+}
+async function scanSlip(files, text) {
+  const control = running = new AbortController(), shown = files.length ? URL.createObjectURL(files[0]) : '';
+  slipFrame(`<div class="wait" role="status">${shown ? `<div class="scan"><img src="${shown}" alt=""></div>` : ''}<h2>${files.length ? 'Ich lese den Zettel' : 'Ich lese den Text'}</h2><p>Das dauert meist unter einer Minute. Lass das Kochbuch so lange offen.</p><button class="btn" id="stop">Abbrechen</button></div>`);
+  $('#stop').onclick = () => { control.abort(); readSlip('', text); };
+  try {
+    const images = [];
+    for (const file of files) images.push(await shrink(file));
+    let lines;
+    if (text && !await api.canCook()) lines = text.split('\n').map(l => l.replace(/^\s*(?:[-*•]|\d+[.)](?=\s))\s*/, '').trim().slice(0, 150)).filter(Boolean).slice(0, 100);
+    else lines = await api.readList({ images, text }, control.signal);
+    if (control.signal.aborted || !lines) return;
+    // Ein Fragezeichen am Ende heißt: schlecht zu lesen.
+    slip = lines.map(l => ({ text: l.replace(/\s*\?+$/, ''), on: true, unsure: /\?$/.test(l) })).filter(l => l.text);
+    checkSlip(); scrollTo(0, 0);
+  } catch (err) {
+    if (!control.signal.aborted) readSlip(err.message, text);
+  } finally { if (shown) URL.revokeObjectURL(shown); }
+}
+function checkSlip() {
+  const doubt = slip.some(l => l.unsure);
+  slipFrame(`<p class="lead">${slip.length === 1 ? '1 Artikel erkannt' : `${slip.length} Artikel erkannt`}</p><p class="hint">Nimm den Haken weg, wenn ihr etwas nicht braucht. Tippe auf einen Text, um ihn zu ändern.${doubt ? ' Markierte Artikel waren schlecht zu lesen.' : ''}</p>
+    <ul class="buy slips">${slip.map((l, i) => `<li class="${l.unsure ? 'unsure' : ''}"><label><input type="checkbox" data-on="${i}" ${l.on ? 'checked' : ''} aria-label="${esc(l.text)} übernehmen"><span class="tickbox"></span></label><input class="line" id="f-line${i}" data-line="${i}" maxlength="150" autocomplete="off" value="${esc(l.text)}" aria-label="Artikel ${i + 1}${l.unsure ? ', schlecht zu lesen' : ''}"></li>`).join('')}</ul>
+    <div class="stick"><button class="btn main wide" id="put"></button><button class="btn wide" id="again">Anderen Zettel auswerten</button></div>`);
+  const chosen = () => slip.filter(l => l.on && l.text.trim());
+  const paint = () => { const n = chosen().length; $('#put').disabled = !n; $('#put').textContent = n ? `${n} Artikel hinzufügen` : 'Nichts ausgewählt'; };
+  $$('[data-on]').forEach(b => b.onchange = () => { slip[b.dataset.on].on = b.checked; paint(); });
+  $$('[data-line]').forEach(b => b.oninput = () => { slip[b.dataset.line].text = b.value; paint(); });
+  $('#again').onclick = () => { slip = null; readSlip(); scrollTo(0, 0); };
+  $('#put').onclick = async () => {
+    $('#put').disabled = true;
+    const items = new Map();
+    for (const { text } of chosen()) {
+      const e = readEntry(text), same = items.get(e.key);
+      if (same && !same.loose && !e.loose) { e.parts.forEach((n, unit) => addPart(same.parts, unit, n)); same.amount = partsText(same.parts); }
+      else items.set(same ? `${e.key}/${items.size}` : e.key, { ...e, name: upper(e.name) });
+    }
+    if (await putOnList([...items.values()], 'einkauf', ['Artikel', 'Artikel'])) slip = null; else if ($('#put')) paint();
+  };
+  paint();
 }
 
 let soon = 0;
@@ -795,6 +869,7 @@ function paintShop() {
 ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Home Assistant gibt es mehrere Listen. Wähle einmal aus, welche ihr zum Einkaufen benutzt.</p><a class="btn main" href="#mehr">Liste auswählen</a></div>' : ''}
     ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
     ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="150" placeholder="Zum Beispiel: 2 l Milch"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
+      <a class="btn wide scanbtn" href="#zettel">${icon('camera')}Zettel oder Screenshot auswerten</a>
       ${often.length ? `<div class="aislehead"><h2 class="aisle">Oft gekauft</h2><button class="link" id="forget">Bearbeiten</button></div><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
       ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
       ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
@@ -1181,6 +1256,7 @@ function ideas() {
       <fieldset><legend>Vorgaben</legend><div class="chips wrapd">${WISH_OPTIONS.map(o => `<button type="button" class="chip" data-option="${o}" aria-pressed="${idea.options.includes(o)}">${o}</button>`).join('')}</div></fieldset>
       <fieldset><legend>Für wie viele?</legend>${stepper}</fieldset>
       <button class="btn main wide">${icon('spark')}Rezept vorschlagen</button></form>
+    <a class="btn wide" href="#zettel">${icon('camera')}Einkaufszettel auswerten</a>
     <p class="hint">Deine Eingabe und eure Vorräte gehen an den KI-Dienst, der in Home Assistant eingerichtet ist. Eure Rezepte bleiben hier.</p>`);
   api.canCook().then(ok => { noService = !ok; if (location.hash === '#ki' && $('#noai')) $('#noai').hidden = ok; }).catch(() => {});
   const count = () => { $('#p-count').textContent = idea.servings === 1 ? '1 Portion' : `${idea.servings} Portionen`; $('#p-less').disabled = idea.servings <= 1; $('#p-more').disabled = idea.servings >= 20; };
@@ -1584,8 +1660,9 @@ function render() {
   const r = id && find(id);
   if (id && !r) { if (!loadError) toast('Dieses Rezept gibt es nicht mehr.'); last = ''; history.replaceState({ d: depth }, '', '#'); render(); return; }
   document.title = r ? `${r.title} – Kochbuch` : 'Kochbuch';
-  if (hash !== 'plus') running?.abort();
+  if (hash !== 'plus' && hash !== 'zettel') running?.abort();
   if (hash === 'plus') add();
+  else if (hash === 'zettel') readSlip();
   else if (hash === 'pizza') pizza();
   else if (hash === 'woche') week(today());
   else if (planned && hash.startsWith('woche')) week(planned);
@@ -1601,7 +1678,7 @@ function render() {
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -1614,7 +1691,7 @@ addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }
-  if (/^#(neu|plus|pizza|ki|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
+  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
   await refresh();

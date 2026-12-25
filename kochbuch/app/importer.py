@@ -27,6 +27,7 @@ MEDIA = Path(os.environ.get("MEDIA_DIR", "/media"))
 FOLDER = "kochbuch-import"
 PROMPT = (Path(__file__).parent / "rezept-auftrag.txt").read_text("utf-8")
 IDEA_PROMPT = (Path(__file__).parent / "ideen-auftrag.txt").read_text("utf-8")
+LIST_PROMPT = (Path(__file__).parent / "zettel-auftrag.txt").read_text("utf-8")
 IDEA_NOTE = "Vorschlag der KI, noch nicht nachgekocht."
 MAX_PAGE = 6 * 1024 * 1024
 MAX_TEXT = 40_000
@@ -246,6 +247,11 @@ IDEA_STRUCTURE = {k: v for k, v in STRUCTURE.items() if k != "nur_gericht"} | {
     "notizen": field("Kurze Tipps oder leer", {"text": {"multiline": True}}),
 }
 
+LIST_STRUCTURE = {
+    "gefunden": field("true, wenn mindestens ein Artikel zu erkennen ist", {"boolean": {}}),
+    "artikel": field("Ein Artikel pro Zeile, Menge zuerst", {"text": {"multiline": True}}),
+}
+
 
 def generate(name, instructions, structure, images=()):
     """Stellt dem KI-Dienst eine Aufgabe und gibt die ausgefüllten Felder zurück."""
@@ -308,6 +314,20 @@ def suggest(wish, staples=()):
     recipe, _ = from_ai(data)
     recipe["notes"] = "\n".join(filter(None, [IDEA_NOTE, recipe["notes"]]))
     return recipe
+
+
+def read_list(images=(), text=""):
+    """Liest Artikel von einem Einkaufszettel, Screenshot oder Text."""
+    data = generate("Kochbuch Einkaufszettel lesen",
+                    LIST_PROMPT + (f"\nMaterial:\n<material>\n{text[:MAX_TEXT]}\n</material>" if text else ""),
+                    LIST_STRUCTURE, images)
+    found = data.get("artikel")
+    lines = found if isinstance(found, list) else str(found or "").split("\n")
+    items = [re.sub(r"^\s*(?:[-*•]|\d+[.)](?=\s))\s*", "", str(line)).strip()[:150] for line in lines]
+    items = [i for i in items if i][:100]
+    if data.get("gefunden") is False or not items:
+        raise ImportFailed("Darin sind keine Artikel zum Einkaufen zu erkennen.")
+    return items
 
 
 def from_ai(data):

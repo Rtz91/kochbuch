@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.14.3"
+VERSION = "0.15.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -404,13 +404,18 @@ jobs = {}
 jobs_lock = threading.Lock()
 
 
-def start_import(raw):
+def start_import(raw, task=None):
+    """Wertet Bilder oder Text aus, als Rezept oder mit read_list als Einkaufszettel."""
     raw = raw if isinstance(raw, dict) else {}
     source = text(raw.get("text"), importer.MAX_TEXT)
     names = [n for n in as_strings(raw.get("images"))[:4] if IMAGE_NAME.fullmatch(n) and (IMAGES / n).is_file()]
     if not source and not names:
         raise ApiError(400, "Wähle ein Foto oder füge einen Link oder Text ein.")
-    return start_job(import_recipe, source, names)
+    return start_job(task or import_recipe, source, names)
+
+
+def read_list(source, names):
+    return importer.read_list([IMAGES / n for n in names], source)
 
 
 def start_idea(raw):
@@ -684,6 +689,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(201, {"image": store_image(data)})
             case ("POST", "api", "import"):
                 self.reply(202, {"job": start_import(self.json())})
+            case ("POST", "api", "lists"):
+                self.reply(202, {"job": start_import(self.json(), read_list)})
             case ("POST", "api", "ideas"):
                 self.reply(202, {"job": start_idea(self.json())})
             case ("POST", "api", "recipes"):

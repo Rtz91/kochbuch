@@ -273,3 +273,10 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .buy .sending label>span:last-child{opacity:.55}
 .plainbox .chips{margin:12px 0}
 .aislehead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.scanbtn{margin-top:12px}
+.slips li{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}.slips label{display:block;border:0;padding:13px 6px 13px 0}
+.slips .line{position:static;opacity:1;flex:1;border:2px solid transparent;border-radius:12px;background:none;color:inherit;font:600 17px/1.35 inherit;font-family:inherit;padding:10px;min-height:48px}
+.slips .line:focus{outline:0;border-color:var(--brand-ink);background:var(--field)}
+.slips li:not(:has(:checked)) .line{color:var(--soft);text-decoration:line-through;font-weight:500}
+.slips .unsure .line{background:light-dark(#fff1c9,#453a14)}
+#slip .stick .btn+.btn{margin-top:8px}

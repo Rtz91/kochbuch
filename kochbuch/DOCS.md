@@ -44,6 +44,10 @@ Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und B
 
  Gibt es mehrere Listen, wählst du unter **Mehr** einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
 
+### Zettel und Screenshots auswerten
+
+Unter **Einkauf** oder **KI-Koch** wählst du ein Foto vom Einkaufszettel, einen Screenshot oder fügst Text ein. Die erkannten Artikel prüfst du zuerst, danach kommen sie auf die Liste. Bilder brauchen einen KI-Dienst in Home Assistant, der Bilder lesen kann. Text mit einem Artikel pro Zeile geht auch ohne.
+
 ### Abgleich mit Apple Erinnerungen
 
 Füge in Home Assistant (ab 2026.10, besser 2026.11) unter **Einstellungen > Geräte & Dienste** die Integration **Apple iCloud** hinzu und wähle dann im Kochbuch unter **Mehr** die gewünschte Liste. Schalte **Reminders Sync** in der Home-Assistant-App aus, sonst können Einträge doppelt erscheinen.
