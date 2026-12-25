@@ -26,6 +26,12 @@ Tippe auf **+ Rezept**. Jeder Import öffnet einen Vorschlag, den du prüfst und
 
 Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an den gewählten Anbieter. Bei einem fertigen Gericht sind Zutaten und Mengen geschätzt.
 
+## KI-Koch
+
+Unter **KI-Koch** tippst du ein, worauf ihr Lust habt oder was zu Hause ist, und bekommst ein passendes Rezept. Du kannst es anpassen lassen, einen anderen Vorschlag holen oder es mit **Ins Kochbuch** speichern. Gespeichert wird nichts von selbst.
+
+Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch einer ohne Bilder. An den Anbieter gehen nur deine Eingabe, die Vorgaben, frühere Vorschläge aus demselben Wunsch und die Liste eurer Vorräte aus dem Einkauf. Mengen und Zeiten sind nicht nachgekocht. Prüfe bei Allergien die Zutaten selbst.
+
 ## Pizzateig-Rechner
 
 Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.

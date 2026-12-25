@@ -252,3 +252,9 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .f.num input{flex:1;min-height:46px;padding:0 8px;border-radius:14px;background:none;text-align:center;font:750 21px/1.2 var(--head)}
 .num button{flex:none;width:46px;height:46px;border:0;border-radius:50%;background:var(--bg);color:var(--beet-ink);display:grid;place-items:center;padding:0;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .share{font-size:23px;margin-top:34px}.share+.num{margin-top:12px}
+/* KI-Koch */
+.idea form>.btn.wide{margin-top:26px}.idea>.hint{margin-top:16px}.idea .serv{margin:0}
+.idea .dish{font-size:clamp(30px,8vw,44px);letter-spacing:-.015em}.idea .lead{font:400 18px/1.55 Figtree,system-ui,sans-serif;color:var(--soft);margin-top:10px}
+.idea article>h3{font-size:24px;margin:34px 0 6px}.idea .ing label{cursor:default}.idea .acts{margin-top:22px}.idea article>.btn.wide{margin-top:12px}.idea article .hint{margin-top:18px}
+.stir{width:104px;height:104px;margin:22px auto 26px;border-radius:50%;background:var(--herb);color:#22330a;display:grid;place-items:center}.stir svg{width:52px;height:52px}
+@media(prefers-reduced-motion:no-preference){.stir svg{animation:stir 2.4s ease-in-out infinite}@keyframes stir{50%{transform:rotate(90deg) scale(1.18)}}}

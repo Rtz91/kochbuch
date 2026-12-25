@@ -26,6 +26,8 @@ TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 MEDIA = Path(os.environ.get("MEDIA_DIR", "/media"))
 FOLDER = "kochbuch-import"
 PROMPT = (Path(__file__).parent / "rezept-auftrag.txt").read_text("utf-8")
+IDEA_PROMPT = (Path(__file__).parent / "ideen-auftrag.txt").read_text("utf-8")
+IDEA_NOTE = "Vorschlag der KI, noch nicht nachgekocht."
 MAX_PAGE = 6 * 1024 * 1024
 MAX_TEXT = 40_000
 
@@ -204,17 +206,20 @@ def home_assistant(method, path, body=None, timeout=20):
         return json.load(res)
 
 
-def ai_entities():
-    """KI-Dienste, die Daten erzeugen (1) und Bilder als Anhang lesen können (2)."""
+def ai_entities(images=True):
+    """KI-Dienste, die Daten erzeugen (1) und Bilder als Anhang lesen können (2).
+
+    Für reinen Text reicht auch ein Dienst ohne Bilder, wenn es keinen anderen gibt."""
     if not TOKEN:
         return []
     try:
         states = home_assistant("GET", "states")
     except (OSError, ValueError):
         return []
-    return [s["entity_id"] for s in states if s["entity_id"].startswith("ai_task.")
-            and s.get("state") != "unavailable"
-            and s.get("attributes", {}).get("supported_features", 0) & 3 == 3]
+    able = {s["entity_id"]: s.get("attributes", {}).get("supported_features", 0) for s in states
+            if s["entity_id"].startswith("ai_task.") and s.get("state") != "unavailable"}
+    seeing = [e for e, features in able.items() if features & 3 == 3]
+    return seeing or ([] if images else [e for e, features in able.items() if features & 1])
 
 
 def field(description, selector=None):
@@ -236,14 +241,19 @@ STRUCTURE = {
     "schritte": field("Ein Schritt pro Zeile", {"text": {"multiline": True}}),
     "notizen": field("Tipps aus dem Material oder leer", {"text": {"multiline": True}}),
 }
+IDEA_STRUCTURE = {k: v for k, v in STRUCTURE.items() if k != "nur_gericht"} | {
+    "gefunden": field("true, wenn sich daraus ein Gericht machen lässt", {"boolean": {}}),
+    "notizen": field("Kurze Tipps oder leer", {"text": {"multiline": True}}),
+}
 
 
-def ask_ai(images=(), text=""):
-    entities = ai_entities()
+def generate(name, instructions, structure, images=()):
+    """Stellt dem KI-Dienst eine Aufgabe und gibt die ausgefüllten Felder zurück."""
+    entities = ai_entities(bool(images))
     if not entities:
-        raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet, der Bilder lesen kann.")
-    call = {"task_name": "Kochbuch Rezept lesen", "structure": STRUCTURE,
-            "instructions": PROMPT + (f"\nMaterial:\n<material>\n{text[:MAX_TEXT]}\n</material>" if text else "")}
+        raise ImportFailed("In Home Assistant ist noch kein KI-Dienst eingerichtet"
+                           + (", der Bilder lesen kann." if images else "."))
+    call = {"task_name": name, "structure": structure, "instructions": instructions}
     # Bei mehreren Diensten gilt die Auswahl unter Einstellungen > System > KI.
     if len(entities) == 1:
         call["entity_id"] = entities[0]
@@ -277,9 +287,27 @@ def ask_ai(images=(), text=""):
             data = None
     if not isinstance(data, dict):
         raise ImportFailed("Die Antwort des KI-Dienstes war nicht lesbar. Versuche es noch einmal.")
+    return data
+
+
+def ask_ai(images=(), text=""):
+    data = generate("Kochbuch Rezept lesen",
+                    PROMPT + (f"\nMaterial:\n<material>\n{text[:MAX_TEXT]}\n</material>" if text else ""),
+                    STRUCTURE, images)
     if data.get("gefunden") is False or not (data.get("zutaten") or data.get("schritte")):
         raise ImportFailed("Darin ist kein Gericht oder Rezept zu erkennen.")
     return from_ai(data)
+
+
+def suggest(wish, staples=()):
+    """Denkt sich ein Rezept zu einem Wunsch oder zu vorhandenen Zutaten aus."""
+    pantry = f"\nImmer da: {', '.join(staples)}" if staples else ""
+    data = generate("Kochbuch Rezeptidee", f"{IDEA_PROMPT}{pantry}\n<wunsch>\n{wish}\n</wunsch>", IDEA_STRUCTURE)
+    if data.get("gefunden") is False or not (data.get("zutaten") and data.get("schritte")):
+        raise ImportFailed("Daraus konnte die KI kein Gericht machen. Beschreibe es etwas anders.")
+    recipe, _ = from_ai(data)
+    recipe["notes"] = "\n".join(filter(None, [IDEA_NOTE, recipe["notes"]]))
+    return recipe
 
 
 def from_ai(data):

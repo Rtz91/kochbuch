@@ -25,7 +25,7 @@ import importer
 import shopping
 from errors import ApiError
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -410,14 +410,33 @@ def start_import(raw):
     names = [n for n in as_strings(raw.get("images"))[:4] if IMAGE_NAME.fullmatch(n) and (IMAGES / n).is_file()]
     if not source and not names:
         raise ApiError(400, "Wähle ein Foto oder füge einen Link oder Text ein.")
+    return start_job(import_recipe, source, names)
+
+
+def start_idea(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    wish = text(raw.get("text"), 8000)
+    if not wish:
+        raise ApiError(400, "Schreib zuerst auf, worauf ihr Lust habt oder was da ist.")
+    with session() as con:
+        saved = setting(con, "staples")
+    return start_job(new_idea, wish, STAPLES if saved is None else saved)
+
+
+def new_idea(wish, pantry):
+    recipe, _ = clean(importer.suggest(wish, pantry))
+    return {**recipe, "image": ""}
+
+
+def start_job(task, *args):
     with jobs_lock:
         for old in [k for k, j in jobs.items() if time.time() - j["start"] > 900]:
             del jobs[old]
         if sum(j["state"] == "läuft" for j in jobs.values()) >= 3:
-            raise ApiError(429, "Es laufen schon mehrere Importe. Warte kurz.")
+            raise ApiError(429, "Die KI hat gerade viel zu tun. Warte kurz.")
         job = secrets.token_hex(8)
         jobs[job] = {"state": "läuft", "start": time.time()}
-    threading.Thread(target=run_import, args=(job, source, names), daemon=True).start()
+    threading.Thread(target=run_job, args=(job, task, *args), daemon=True).start()
     return job
 
 
@@ -425,14 +444,14 @@ def as_strings(value):
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
-def run_import(job, source, names):
+def run_job(job, task, *args):
     try:
-        result = {"state": "fertig", "recipe": import_recipe(source, names)}
+        result = {"state": "fertig", "recipe": task(*args)}
     except (importer.ImportFailed, ApiError) as err:
         result = {"state": "fehler", "fehler": str(err)}
     except Exception as err:  # noqa: BLE001
-        print("FEHLER Import", repr(err), flush=True)
-        result = {"state": "fehler", "fehler": "Beim Import ist etwas schiefgegangen."}
+        print("FEHLER Aufgabe", repr(err), flush=True)
+        result = {"state": "fehler", "fehler": "Dabei ist etwas schiefgegangen. Versuche es noch einmal."}
     with jobs_lock:
         if job in jobs:
             jobs[job].update(result)
@@ -634,12 +653,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "api/backup":
             return self.send_backup()
         if path == "api/import":
-            return self.reply(200, {"ki": bool(importer.ai_entities())})
+            return self.reply(200, {"ki": bool(importer.ai_entities()), "ideen": bool(importer.ai_entities(images=False))})
         if path.startswith("api/import/"):
             with jobs_lock:
                 job = dict(jobs.get(path[11:]) or {})
             if not job:
-                raise ApiError(404, "Dieser Import ist abgelaufen. Starte ihn bitte neu.")
+                raise ApiError(404, "Diese Anfrage ist abgelaufen. Starte sie bitte neu.")
             return self.reply(200, {k: v for k, v in job.items() if k != "start"})
         if path == "health":
             with session() as con:
@@ -663,6 +682,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(201, {"image": store_image(data)})
             case ("POST", "api", "import"):
                 self.reply(202, {"job": start_import(self.json())})
+            case ("POST", "api", "ideas"):
+                self.reply(202, {"job": start_idea(self.json())})
             case ("POST", "api", "recipes"):
                 cleaned = clean(self.json())
                 with session() as con:

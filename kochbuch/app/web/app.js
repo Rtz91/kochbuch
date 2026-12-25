@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #mehr, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #mehr, #papierkorb */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -28,6 +28,7 @@ Object.assign(ICONS, {
   more: 'M4 7h16M4 12h16M4 17h16',
   star: 'M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z',
   trash: 'M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500',
+  spark: 'M10.500 5l1.900 5.100 5.100 1.900-5.100 1.900-1.900 5.100-1.900-5.100L3.500 12l5.100-1.900zM18.500 3.500v5M16 6h5M18.500 16.500v4M16.500 18.500h4',
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3',
   save: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
 });
@@ -86,7 +87,11 @@ const serverApi = {
   async read({ images = [], text = '' }, signal) {
     const names = [];
     for (const blob of images) names.push(await this.upload(blob));
-    const { job } = await this.call('POST', 'api/import', { images: names, text });
+    return this.wait(await this.call('POST', 'api/import', { images: names, text }), signal);
+  },
+  async canCook() { return (await this.call('GET', 'api/import')).ideen; },
+  async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
+  async wait({ job }, signal) {
     for (let misses = 0; ;) {
       await new Promise(done => setTimeout(done, 1200));
       if (signal.aborted) return null;
@@ -257,7 +262,7 @@ let depth = history.state?.d || 0;
 function track() {
   if (history.state?.d == null) history.replaceState({ d: ++depth }, ''); else depth = history.state.d;
 }
-const TABS = [['', 'book', 'Rezepte'], ['woche', 'week', 'Woche'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
+const TABS = [['', 'book', 'Rezepte'], ['woche', 'week', 'Woche'], ['ki', 'spark', 'KI-Koch'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
 const tabs = on => `<nav class="tabs" aria-label="Bereiche">${TABS.map(([h, i, n]) => `<a href="#${h}" ${h === on ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></a>`).join('')}</nav>`;
 const goBack = fallback => { if (depth > 0) history.back(); else replace(fallback); };
 function replace(hash) { history.replaceState({ d: depth }, '', `#${hash}`); render(); }
@@ -938,6 +943,114 @@ async function work(files, text) {
   } finally { if (shown) URL.revokeObjectURL(shown); }
 }
 
+/* ---------- KI-Koch: Rezept nach Wunsch oder Vorräten ---------- */
+const WISHES = {
+  lust: { name: 'Lust auf …', label: 'Was möchtet ihr essen?', line: 'Gewünscht', ph: 'Zum Beispiel: etwas Cremiges mit Nudeln, aber ohne Fleisch' },
+  da: { name: 'Zu Hause ist …', label: 'Was habt ihr zu Hause?', line: 'Vorhanden', ph: 'Zum Beispiel: Zucchini, Feta, 4 Eier, Kartoffeln' },
+};
+const WISH_OPTIONS = ['Bis 30 Minuten', 'Vegetarisch', 'Kindertauglich', 'Wenig Abwasch'];
+const idea = { mode: 'lust', lust: '', da: '', options: [], servings: 4, tweak: '', recipe: null, seen: [], ...store.get('kochbuch-idee') };
+let thinking = null;                 // läuft weiter, wenn man den Reiter wechselt
+let ideaError = '';
+const keepIdea = () => store.set('kochbuch-idee', idea);
+
+// Was der KI-Dienst zu lesen bekommt. Anweisungen und Vorräte ergänzt der Server.
+function wishText(change) {
+  const { recipe: r, mode } = idea;
+  return [`${WISHES[mode].line}: ${idea[mode].trim()}`,
+    idea.options.length ? `Vorgaben: ${idea.options.join(', ')}` : '',
+    `Portionen: ${idea.servings}`,
+    r && change ? `Bisheriges Rezept: ${r.title}\n${r.ingredients}\n${r.steps}\nÄnderungswunsch: ${change}` : '',
+    !change && idea.seen.length ? `Nicht noch einmal: ${idea.seen.join(', ')}` : ''].filter(Boolean).join('\n');
+}
+
+async function think(change = '') {
+  if (thinking) return;
+  const control = thinking = new AbortController();
+  const wish = wishText(change);
+  ideaError = '';
+  ideas(); scrollTo(0, 0);
+  try {
+    const recipe = await api.suggest(wish, control.signal);
+    if (control.signal.aborted || !recipe) return;
+    idea.recipe = { ...EMPTY, ...recipe }; idea.tweak = '';
+    idea.seen = [...new Set([...idea.seen, recipe.title])].slice(-8);
+    keepIdea();
+  } catch (err) {
+    if (control.signal.aborted) return;
+    ideaError = err.message;
+  } finally { if (thinking === control) thinking = null; }
+  if (location.hash === '#ki') { ideas(); scrollTo(0, 0); }
+  else if (ideaError) toast(ideaError);
+  else toast(`Die KI schlägt vor: ${idea.recipe.title}`, 'Ansehen', () => go('ki'));
+}
+
+function ideas() {
+  const r = idea.recipe, alert = ideaError ? `<div class="error" role="alert"><p>${esc(ideaError)}</p></div>` : '';
+  const frame = html => { app.innerHTML = `<header class="top slim"><div><div class="bar"><h1>KI-Koch</h1></div></div></header><main class="page idea">${html}</main>${tabs('ki')}`; };
+  if (thinking) {
+    frame(`<div class="wait" role="status"><div class="stir">${icon('spark')}</div><h2>Ich denke mir etwas aus</h2><p>Das dauert meist unter einer Minute. Du kannst solange weiterblättern.</p><button class="btn" id="stop">Abbrechen</button></div>`);
+    $('#stop').onclick = () => { thinking?.abort(); thinking = null; ideas(); };
+    return;
+  }
+  if (r) { proposal(r, alert, frame); return; }
+  const kind = WISHES[idea.mode];
+  frame(`${alert}<div class="error" id="noai" hidden><p><b>Dafür braucht Home Assistant einen KI-Dienst.</b> Richte ihn unter Einstellungen &gt; Geräte &amp; Dienste ein, zum Beispiel Anthropic, Google Gemini oder OpenAI.</p></div>
+    <form id="wish"><div class="chips wrapd" role="group" aria-label="Womit soll es losgehen?">${Object.entries(WISHES).map(([k, w]) => `<button type="button" class="chip" data-mode="${k}" aria-pressed="${k === idea.mode}">${w.name}</button>`).join('')}</div>
+      <label class="f" for="f-wish"><span>${kind.label}</span><textarea id="f-wish" rows="4" maxlength="1500" placeholder="${kind.ph}">${esc(idea[idea.mode])}</textarea></label>
+      <fieldset><legend>Vorgaben</legend><div class="chips wrapd">${WISH_OPTIONS.map(o => `<button type="button" class="chip" data-option="${o}" aria-pressed="${idea.options.includes(o)}">${o}</button>`).join('')}</div></fieldset>
+      <fieldset><legend>Für wie viele?</legend>${stepper}</fieldset>
+      <button class="btn main wide">${icon('spark')}Rezept vorschlagen</button></form>
+    <p class="hint">Deine Eingabe und eure Vorräte gehen an den KI-Dienst, der in Home Assistant eingerichtet ist. Eure Rezepte bleiben hier.</p>`);
+  api.canCook().then(ok => { if ($('#noai')) $('#noai').hidden = ok; }).catch(() => {});
+  const count = () => { $('#p-count').textContent = idea.servings === 1 ? '1 Portion' : `${idea.servings} Portionen`; $('#p-less').disabled = idea.servings <= 1; $('#p-more').disabled = idea.servings >= 20; };
+  const step = d => { idea.servings = Math.min(20, Math.max(1, idea.servings + d)); keepIdea(); count(); };
+  count();
+  $('#p-less').onclick = () => step(-1);
+  $('#p-more').onclick = () => step(1);
+  $('#f-wish').oninput = e => { idea[idea.mode] = e.target.value; idea.seen = []; keepIdea(); };
+  $$('[data-mode]').forEach(b => b.onclick = () => { idea.mode = b.dataset.mode; idea.seen = []; ideaError = ''; keepIdea(); ideas(); });
+  $$('[data-option]').forEach(b => b.onclick = () => {
+    const on = !idea.options.includes(b.dataset.option);
+    idea.options = WISH_OPTIONS.filter(o => o === b.dataset.option ? on : idea.options.includes(o));
+    b.setAttribute('aria-pressed', on); keepIdea();
+  });
+  $('#wish').onsubmit = e => {
+    e.preventDefault();
+    if (idea[idea.mode].trim()) think(); else { toast(idea.mode === 'da' ? 'Schreib zuerst auf, was da ist.' : 'Schreib zuerst auf, worauf ihr Lust habt.'); $('#f-wish').focus(); }
+  };
+}
+
+function proposal(r, alert, frame) {
+  const facts = [['Vorbereiten', r.prep && minutes(r.prep)], ['Kochen oder Backen', r.cook && minutes(r.cook)], ['Aufwand', r.difficulty]].filter(f => f[1]);
+  frame(`${alert}<article><h2 class="dish">${esc(r.title)}</h2>${r.intro ? `<p class="lead">${esc(r.intro)}</p>` : ''}
+      ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+      <div class="acts"><button class="btn main" id="keep">${icon('book')}Ins Kochbuch</button><button class="btn" id="other">${icon('dice')}Anderer Vorschlag</button></div>
+      <h3>Zutaten für ${esc(r.servings)} ${esc(r.unit)}</h3><ul class="ing">${parseIngredients(r.ingredients).map(it => it.head ? `<li><h3>${esc(it.head)}</h3></li>` : `<li><label><b>${esc(amount(it, 1))}</b><span>${esc(it.name)}</span></label></li>`).join('')}</ul>
+      <h3>Zubereitung</h3><ol class="steps">${stepsOf(r).map(s => `<li><div>${esc(s)}</div></li>`).join('')}</ol>
+      ${r.notes ? `<div class="tip">${esc(r.notes)}</div>` : ''}
+      <form id="tweak"><label class="f" for="f-tweak"><span>Etwas ändern?</span><textarea id="f-tweak" rows="2" maxlength="500" placeholder="Zum Beispiel: ohne Sahne, dafür schärfer">${esc(idea.tweak)}</textarea></label><button class="btn wide">Rezept anpassen</button></form>
+      <button class="btn wide" id="fresh">${icon('pen')}Neuer Wunsch</button>
+      <p class="hint">Mengen und Zeiten stammen von der KI. Bei Allergien prüfe die Zutaten bitte selbst.</p></article>`);
+  const forget = () => { idea.recipe = null; idea.seen = []; idea.tweak = ''; ideaError = ''; keepIdea(); };
+  $('#keep').onclick = async () => {
+    $('#keep').disabled = true;
+    try {
+      const done = await api.save(r);
+      put(done); forget(); go(`r-${done.id}`);
+      toast('Im Kochbuch gespeichert');
+    } catch (err) { if ($('#keep')) $('#keep').disabled = false; toast(err.message); }
+  };
+  $('#other').onclick = () => think();
+  $('#fresh').onclick = () => { forget(); ideas(); scrollTo(0, 0); };
+  $('#f-tweak').oninput = e => { idea.tweak = e.target.value; keepIdea(); };
+  $('#tweak').onsubmit = e => {
+    e.preventDefault();
+    const change = $('#f-tweak').value.trim();
+    if (change) think(change); else { toast('Schreib zuerst auf, was anders sein soll.'); $('#f-tweak').focus(); }
+  };
+}
+
 /* ---------- Pizzateig-Rechner ---------- */
 // Alle Anteile in Prozent der Mehlmenge (Bäckerprozent).
 const PIZZA = {
@@ -1218,7 +1331,7 @@ function edit(original) {
 let last = null;
 function render() {
   const hash = location.hash.slice(1);
-  document.body.classList.toggle('tabbed', !locked && /^(|einkauf|mehr|woche(-.*)?)$/.test(hash));
+  document.body.classList.toggle('tabbed', !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash));
   if ($('#ask').open) $('#ask').close();
   if (locked) { lockScreen(); return; }
   const [, planned] = hash.match(/^(?:woche|kauf)-(\d{4}-\d\d-\d\d)$/) || [];
@@ -1236,6 +1349,7 @@ function render() {
   else if (planned) choose(plan.filter(p => p.day >= planned && p.day >= today() && p.day <= plus(planned, 6) && find(p.recipe)).map(p => ({ r: find(p.recipe), factor: p.servings / find(p.recipe).servings })), 'Für alle Gerichte, die diese Woche noch kommen', 'woche');
   else if (kind === 'kauf') choose([{ r, factor: factorOf(r) }], `${r.title}, ${servings.get(r.id) || r.servings} ${r.unit}`, `r-${r.id}`);
   else if (hash === 'einkauf') shop();
+  else if (hash === 'ki') ideas();
   else if (hash === 'mehr') more();
   else if (hash === 'papierkorb') bin();
   else if (hash === 'neu') edit(null);
@@ -1243,7 +1357,7 @@ function render() {
   else if (kind === 'koch' && stepsOf(r).length) cook(r);
   else if (r) detail(r);
   else home();
-  const key = kind || planned || ['neu', 'plus', 'pizza', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -1253,7 +1367,7 @@ addEventListener('hashchange', () => { track(); render(); });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }
-  if (/^#(neu|plus|pizza|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
+  if (/^#(neu|plus|pizza|ki|edit-|kauf-|mehr|papierkorb)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
   await refresh();

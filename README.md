@@ -1,6 +1,6 @@
 # Kochbuch für Home Assistant
 
-Ein Familien-Kochbuch, das nur im eigenen Heimnetz läuft: Rezepte mit Bildern, Kochansicht mit Timern, Einkaufsliste, Wochenplan und Pizzateig-Rechner. Rezepte und Fotos bleiben auf dem eigenen Gerät und sind nicht Teil dieses Projekts.
+Ein Familien-Kochbuch, das nur im eigenen Heimnetz läuft: Rezepte mit Bildern, Kochansicht mit Timern, Einkaufsliste, Wochenplan, Pizzateig-Rechner und Rezeptideen von der KI. Rezepte und Fotos bleiben auf dem eigenen Gerät und sind nicht Teil dieses Projekts.
 
 ## Installieren
 
