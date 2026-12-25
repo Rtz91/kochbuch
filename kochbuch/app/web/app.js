@@ -83,7 +83,7 @@ const serverApi = {
   backup: 'api/backup',
   restoreBackup(file) { return this.call('POST', 'api/backup', null, file); },
   async upload(blob) { return (await this.call('POST', 'api/images', null, blob)).image; },
-  url: name => name.startsWith('beispiele/') ? name : `bilder/${name}`,
+  url: name => name.startsWith('beispiele/') ? `${name}?2` : `bilder/${name}`,
   async canRead() { return (await this.call('GET', 'api/import')).ki; },
   // Liefert einen Vorschlag, gespeichert wird erst nach dem Prüfen.
   async read({ images = [], text = '' }, signal) {
@@ -213,7 +213,7 @@ const linked = s => esc(s).replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" t
 const minutes = n => n < 60 ? `${n} Min.` : `${Math.floor(n / 60)} Std.${n % 60 ? ` ${n % 60} Min.` : ''}`;
 
 /* ---------- Bausteine ---------- */
-const COVERS = [['#cfe3a0', '#3c5a14'], ['#ffc629', '#8a1246'], ['#f3b7c6', '#8a1246'], ['#8a1246', '#ffc629']];
+const COVERS = [['#bfe9dd', '#1d5a4b'], ['#d3f25a', '#23272b'], ['#f5d9b8', '#23272b'], ['#23272b', '#d3f25a']];
 function picture(r, eager) {
   if (r.image) return `<img src="${esc(api.url(r.image))}" alt="" decoding="sync" ${eager ? '' : 'loading="lazy"'}>`;
   const [bg, fg] = COVERS[[...r.title].reduce((n, c) => n + c.charCodeAt(0), 0) % COVERS.length];
