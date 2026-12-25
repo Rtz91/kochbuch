@@ -96,6 +96,11 @@ const serverApi = {
   readList(material, signal) { return this.read(material, signal, 'lists'); },
   async canCook() { return (await this.call('GET', 'api/import')).ideen; },
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
+  async estimate(id, signal) { return this.wait(await this.call('POST', `api/recipes/${id}/nutrition`), signal); },
+  phones() { return this.call('GET', 'api/phones'); },
+  phoneTest(phone, loud) { return this.call('POST', 'api/phones/test', { phone, loud }); },
+  async timerStart(timer) { return (await this.call('POST', 'api/timers', timer)).id; },
+  timerStop(id) { return this.call('DELETE', `api/timers/${id}`); },
   async canDraw() { return (await this.call('GET', 'api/import')).bilder; },
   // Die KI liefert große Bilder, deshalb werden sie wie ein eigenes Foto verkleinert.
   async draw({ title, intro, ingredients }, signal) {
@@ -208,14 +213,14 @@ function neededFor(step, items) {
 }
 
 const TIME = /(\d+)(?:\s*(?:-|–|bis)\s*\d+)?\s*(Minuten|Minute|Min\.?|Stunden|Stunde|Std\.?|Sekunden|Sekunde)(?![\wäöü])/gi;
-function withTimers(step, label) {
+function withTimers(step, label, dish = '') {
   let out = '', at = 0;
   for (const m of step.matchAll(TIME)) {
     const u = m[2].toLowerCase();
     const sec = m[1] * (u.startsWith('s') && u.includes('ek') ? 1 : u.startsWith('st') ? 3600 : 60);
     out += esc(step.slice(at, m.index));
-    out += sec > 0 && sec <= 86400
-      ? `<button class="time" data-timer="${sec}" data-label="${esc(label)}" aria-label="Timer starten: ${esc(m[0])}">${icon('clock')}${esc(m[0])}</button>` : esc(m[0]);
+    out += sec > 0 && sec <= 604800
+      ? `<button class="time" data-timer="${sec}" data-label="${esc(label)}" data-dish="${esc(dish)}" aria-label="Timer starten: ${esc(m[0])}">${icon('clock')}${esc(m[0])}</button>` : esc(m[0]);
     at = m.index + m[0].length;
   }
   return out + esc(step.slice(at));
@@ -419,6 +424,25 @@ async function drawFor(id) {
   } catch (err) { toast(err.message); } finally { drawing.delete(id); show(); }
 }
 
+const estimating = new Set();        // Rezepte, deren Nährwerte gerade geschätzt werden
+async function estimateFor(id) {
+  if (estimating.has(id)) return;
+  const show = () => { if (location.hash === `#r-${id}` && !$('#ask').open) repaint(); };
+  estimating.add(id); show();
+  try {
+    const done = await api.estimate(id, new AbortController().signal);
+    if (done && find(id)) put(done);
+  } catch (err) { toast(err.message); } finally { estimating.delete(id); show(); }
+}
+const PER = { Portionen: 'pro Portion', Portion: 'pro Portion', Stück: 'pro Stück', Stücke: 'pro Stück', Gläser: 'pro Glas', Bleche: 'pro Blech' };
+function food(r) {
+  const n = r.nutrition, busy = estimating.has(r.id);
+  if (!n) return noService || !api.estimate ? '' : `<button class="btn wide" id="food" ${busy ? 'disabled' : ''}>${icon('spark')}${busy ? 'Nährwerte werden geschätzt …' : 'Nährwerte schätzen'}</button>`;
+  return `<div class="tip food"><h2>Nährwerte</h2><p>${PER[r.unit] || `Eins von ${r.servings} ${esc(r.unit)}`}</p>
+    <dl class="facts"><div><dt>Kilokalorien</dt><dd>${n.kcal.toLocaleString('de-DE')}</dd></div><div><dt>Eiweiß</dt><dd>${n.protein} g</dd></div><div><dt>Kohlenhydrate</dt><dd>${n.carbs} g</dd></div><div><dt>Fett</dt><dd>${n.fat} g</dd></div></dl>
+    <p class="hint">Von der KI geschätzt. <button class="link" id="food" ${busy ? 'disabled' : ''}>${busy ? 'Wird geschätzt …' : 'Neu schätzen'}</button></p></div>`;
+}
+
 function detail(r) {
   const items = parseIngredients(r.ingredients);
   const steps = stepsOf(r);
@@ -437,7 +461,7 @@ function detail(r) {
       <div class="cols">
         ${items.length ? `<section><h2>Zutaten</h2>
           <div class="serv"><button id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button id="more" aria-label="Mehr">${icon('plus')}</button></div>
-          <ul class="ing" id="ing"></ul><a class="btn wide" href="#kauf-${r.id}">${icon('cart')}Auf die Einkaufsliste</a></section>` : ''}
+          <ul class="ing" id="ing"></ul><a class="btn wide" href="#kauf-${r.id}">${icon('cart')}Auf die Einkaufsliste</a>${food(r)}</section>` : ''}
         <section>${steps.length ? `<h2>Zubereitung</h2><ol class="steps">${steps.map((s, i) => `<li><div>${withTimers(s, `${r.title}, Schritt ${i + 1}`)}</div></li>`).join('')}</ol>` : ''}
           ${r.notes ? `<div class="tip"><h2>Notizen</h2>${linked(r.notes)}</div>` : ''}
           <div class="rated"><h2>Wie war’s?</h2>${scoreOf(r) ? `<p class="score">${starred(scoreOf(r))}<b>${scoreOf(r).toLocaleString('de-DE', { maximumFractionDigits: 1 })}</b></p>` : ''}
@@ -461,6 +485,7 @@ function detail(r) {
   $('#rate').onclick = () => rate(r);
   $('#toplan').onclick = () => schedule(r);
   if ($('#draw')) $('#draw').onclick = () => drawFor(r.id);
+  if ($('#food')) $('#food').onclick = () => estimateFor(r.id);
   $$('[data-unrate]').forEach(b => b.onclick = async () => {
     if (!await ask('Bewertung löschen?', 'Sie verschwindet für alle.', 'Löschen', 'Behalten', true)) return;
     try { put(await api.unrate(r.id, b.dataset.unrate)); repaint(); } catch (err) { toast(err.message); }
@@ -1005,6 +1030,37 @@ function paintLists(s) {
   };
 }
 
+let phones = null;                   // zuletzt bekannte Handys
+async function pickPhone() {
+  if (!api.phones) return;
+  if (phones) paintPhones();
+  const before = JSON.stringify(phones);
+  try { phones = await api.phones(); } catch { return; }
+  if (JSON.stringify(phones) !== before) paintPhones();
+}
+function paintPhones() {
+  if (!$('#phones')) return;
+  const mine = store.get('handy') || {};
+  const known = phones.some(p => p.id === mine.id);
+  $('#phones').innerHTML = `<section class="tip plainbox"><h2>Timer</h2>${phones.length ? `<label class="f" for="f-phone"><span>Dieses Gerät ist</span><select id="f-phone"><option value="">Kein Handy benachrichtigen</option>${phones.map(p => `<option value="${esc(p.id)}" ${p.id === mine.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? 'Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist.' : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
+    : '<p>Damit sich Timer auch bei gesperrtem Handy melden, öffne auf dem Handy die App von Home Assistant und erlaube dort Mitteilungen.</p>'}</section>`;
+  if (!phones.length) return;
+  $('#f-phone').onchange = e => {
+    const { value } = e.target;
+    store.set('handy', { id: value, loud: Boolean(mine.loud) });
+    paintPhones();
+    if (value) timers.forEach(tellPhone);   // schon laufende Timer melden sich dann auch dort
+  };
+  if (!known) return;
+  $('#loud').onclick = () => { store.set('handy', { ...mine, loud: !mine.loud }); paintPhones(); };
+  $('#ring').onclick = async () => {
+    $('#ring').disabled = true;
+    try { await api.phoneTest(mine.id, Boolean(mine.loud)); toast('Gesendet. Dein Handy sollte sich gleich melden.'); } catch (err) { toast(err.message); }
+    if ($('#ring')) $('#ring').disabled = false;
+  };
+}
+
 let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
 const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
@@ -1012,14 +1068,14 @@ async function more() {
       <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
-      <div id="lists"></div><div id="house"></div></main>`);
+      <div id="phones"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
     store.set('look', look || null);
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  pickList();
+  pickList(); pickPhone();
   if (!api.access) return;
   if (access) paintHouse(access);
   const before = JSON.stringify(access);
@@ -1122,7 +1178,7 @@ function cook(r) {
       ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul></div></section>` : ''}
       ${steps.map((s, i) => {
         const need = neededFor(s, items);
-        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say">${withTimers(s, `Schritt ${i + 1}`)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
+        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
       }).join('')}
     </div>
     <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
@@ -1155,9 +1211,36 @@ app.addEventListener('click', e => {
   if (!b) return;
   // Der Ton muss beim Antippen freigeschaltet werden, sonst bleibt er auf dem Handy stumm.
   try { audio ||= new AudioContext(); audio.resume(); } catch { /* dann ohne Ton */ }
-  timers.push({ id: Date.now(), end: Date.now() + b.dataset.timer * 1000, label: b.dataset.label });
+  const timer = { id: Date.now(), end: Date.now() + b.dataset.timer * 1000, label: b.dataset.label, dish: b.dataset.dish };
+  timers.push(timer);
   tick();
+  if (store.get('handy')) tellPhone(timer); else offerPhone();
 });
+/* Der Server meldet sich über die App von Home Assistant, auch wenn das Handy gesperrt ist. */
+async function tellPhone(timer) {
+  const phone = store.get('handy');
+  if (!phone?.id || timer.push || !api.timerStart) return;
+  const seconds = Math.ceil((timer.end - Date.now()) / 1000);
+  if (seconds < 1) return;
+  timer.push = 'neu';
+  try {
+    timer.push = await api.timerStart({ seconds, phone: phone.id, loud: Boolean(phone.loud), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
+    if (!timers.includes(timer)) api.timerStop(timer.push).catch(() => {});   // inzwischen beendet
+    else tick();
+  } catch { timer.push = ''; toast('Der Timer läuft hier, aber dein Handy kann sich gerade nicht melden.'); }
+}
+function endTimer(id) {
+  const t = timers.find(x => x.id === id);
+  timers = timers.filter(x => x !== t);
+  if (t?.push && t.push !== 'neu' && t.end > Date.now()) api.timerStop(t.push).catch(() => toast('Dein Handy meldet sich vielleicht trotzdem noch.'));
+  tick();
+}
+async function offerPhone() {
+  if (!api.phones || store.get('handy-gefragt')) return;
+  try { if (!(await api.phones()).length) return; } catch { return; }
+  store.set('handy-gefragt', true);
+  toast('Soll dein Handy klingeln, auch wenn es gesperrt ist?', 'Einrichten', () => { location.hash = 'mehr'; });
+}
 function beep() {
   navigator.vibrate?.([300, 150, 300]);
   if (!audio) return;
@@ -1175,7 +1258,7 @@ function tick() {
   const shown = $$('.timer', box).map(n => Number(n.dataset.id));
   if (shown.join() !== timers.map(t => t.id).join()) {
     box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}"><b></b><span>${esc(t.label)}</span><button>Beenden</button></div>`).join('');
-    $$('.timer', box).forEach((n, i) => { const { id } = timers[i]; $('button', n).onclick = () => { timers = timers.filter(t => t.id !== id); tick(); }; });
+    $$('.timer', box).forEach((n, i) => { const { id } = timers[i]; $('button', n).onclick = () => endTimer(id); });
   }
   let ringing = false;
   timers.forEach((t, i) => {
@@ -1766,5 +1849,6 @@ refresh().then(() => {
   api.access?.().then(a => { access ||= a; }).catch(() => {});
   api.canCook().then(ok => { noService = !ok; }).catch(() => {});
   checkDraw();
+  api.phones?.().then(p => { phones = p; }).catch(() => {});
 });
 if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

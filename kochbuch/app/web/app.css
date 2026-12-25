@@ -287,3 +287,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 @keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
 @media (prefers-reduced-motion:reduce){.pulse{animation:none}}
 .how{margin:14px 0 4px;padding-left:22px;list-style:decimal;text-align:left;line-height:1.5}.how li{margin:8px 0}.how a{color:inherit;text-decoration:underline}
+#food.wide{margin-top:12px}.food{margin-top:20px;white-space:normal}.food p{margin:0}.food .facts{display:grid;grid-template-columns:1fr 1fr;gap:14px 20px;margin-top:16px}.food .hint{margin-top:16px}#toast button{flex:none}#toast span{min-width:0}

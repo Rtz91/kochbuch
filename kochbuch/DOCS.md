@@ -26,6 +26,16 @@ Tippe auf **+ Rezept**. Jeder Import öffnet einen Vorschlag, den du prüfst und
 
 Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an den gewählten Anbieter. Bei einem fertigen Gericht sind Zutaten und Mengen geschätzt.
 
+## Timer auf dem Handy
+
+Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. **Auch bei Stummschaltung** klingelt selbst bei lautlosem Handy, dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen. Mit **Ausprobieren** prüfst du es.
+
+Zeiten im Rezept bis zu sieben Tagen lassen sich als Timer antippen, zum Beispiel die Ruhezeit vom Pizzateig. Das Kochbuch muss auf dem Server weiterlaufen, nach einem Neustart kennt es die Timer noch. Gemeldet werden Name des Rezepts und Schritt, die Nachricht läuft über die Push-Dienste von Home Assistant, Google und Apple.
+
+## Nährwerte
+
+Im Rezept schätzt **Nährwerte schätzen** Kilokalorien, Eiweiß, Kohlenhydrate und Fett pro Portion. Dafür braucht es den KI-Dienst wie beim KI-Koch, an den Anbieter gehen Name, Menge, Zutaten und Zubereitung. Die Werte sind eine grobe Schätzung und nicht für medizinische Zwecke geeignet. Änderst du Zutaten oder Portionen im Rezept, verschwinden sie, bis du neu schätzt.
+
 ## Bilder erzeugen
 
 Fehlt ein Foto, kann die KI eins erzeugen: im Rezept über **Bild erzeugen** oder beim Bearbeiten unter dem Foto. Dafür gibt es zwei Wege:
@@ -94,4 +104,4 @@ Den Inhalt des neuen Ordners `kochbuch` in den vorhandenen Ordner in `local_apps
 - Rezepte und Bilder liegen auf dem eigenen Gerät und sind in den Backups von Home Assistant enthalten.
 - Gib Port 8099 nicht im Router frei, auch nicht mit PIN. Du kannst ihn in der App unter **Konfiguration** abschalten, dann geht es nur noch über Home Assistant.
 - Bildschirm-wach-halten beim Kochen und das Lesen ohne Verbindung erlauben Browser nur über HTTPS.
-- Ein Timer klingelt nur, solange das Kochbuch geöffnet und der Bildschirm an ist.
+- Ohne ausgewähltes Handy klingelt ein Timer nur, solange das Kochbuch geöffnet und der Bildschirm an ist.

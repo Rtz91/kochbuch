@@ -1,0 +1,34 @@
+"""Meldungen auf Handys mit der App von Home Assistant."""
+import re
+
+import importer
+from errors import ApiError
+
+
+def phones():
+    """Alle Handys, die Home Assistant benachrichtigen kann."""
+    if not importer.TOKEN:
+        return []
+    try:
+        found = importer.home_assistant("GET", "services")
+    except (OSError, ValueError):
+        raise ApiError(502, "Home Assistant antwortet gerade nicht.") from None
+    names = next((d.get("services", {}) for d in found if d.get("domain") == "notify"), {})
+    return [{"id": n, "name": n.removeprefix("mobile_app_").replace("_", " ").title().replace("Iphone", "iPhone")
+             .replace("Ipad", "iPad")} for n in sorted(names) if n.startswith("mobile_app_")]
+
+
+def valid(name):
+    return isinstance(name, str) and bool(re.fullmatch(r"mobile_app_[a-z0-9_]{1,100}", name))
+
+
+def ring(name, title, message, loud=False):
+    """loud klingelt auch bei Stummschaltung, sonst nur an „Nicht stören“ vorbei.
+
+    https://companion.home-assistant.io/docs/notifications/critical-notifications/"""
+    push = {"sound": {"name": "default", "critical": 1, "volume": 1.0}} if loud else {
+        "sound": "default", "interruption-level": "time-sensitive"}
+    importer.home_assistant("POST", f"services/notify/{name}", {
+        "title": title, "message": message,
+        "data": {"push": push, "ttl": 0, "priority": "high",
+                 "channel": "alarm_stream" if loud else "Kochbuch Timer"}})

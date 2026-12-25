@@ -22,10 +22,11 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import importer
+import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -108,7 +109,10 @@ def setup():
                 """CREATE TABLE bought (
                      key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL, last INTEGER NOT NULL)"""
             )
-            con.execute("PRAGMA user_version = 4")
+        if version < 5:
+            # basis merkt sich, für welche Zutaten die Schätzung gilt. Ändern sie sich, zählt sie nicht mehr.
+            con.execute("CREATE TABLE nutrition (recipe TEXT PRIMARY KEY, basis TEXT NOT NULL, data TEXT NOT NULL)")
+            con.execute("PRAGMA user_version = 5")
     tidy()
 
 
@@ -117,6 +121,7 @@ def tidy():
     with session() as con:
         con.execute("DELETE FROM recipes WHERE deleted < ?", (now() - TRASH_DAYS * 86400_000,))
         con.execute("DELETE FROM ratings WHERE recipe NOT IN (SELECT id FROM recipes)")
+        con.execute("DELETE FROM nutrition WHERE recipe NOT IN (SELECT id FROM recipes)")
         con.execute("DELETE FROM plan WHERE day < date('now', ?)", (f"-{PLAN_DAYS} days",))
         used = {r["image"] for r in con.execute("SELECT image FROM recipes")}
     for file in IMAGES.iterdir():
@@ -190,7 +195,7 @@ def load(con, rid):
     row = con.execute("SELECT * FROM recipes WHERE id = ? AND deleted IS NULL", (rid,)).fetchone()
     if not row:
         raise ApiError(404, "Dieses Rezept gibt es nicht mehr.")
-    return public(row, ratings(con, rid))
+    return public(row, ratings(con, rid), nutrition(con))
 
 
 def ratings(con, rid=None):
@@ -202,9 +207,29 @@ def ratings(con, rid=None):
     return found.get(rid, []) if rid else found
 
 
-def public(row, rated=()):
+def basis(recipe):
+    parts = json.dumps([recipe["servings"], recipe["ingredients"]], ensure_ascii=False)
+    return hashlib.sha256(parts.encode()).hexdigest()[:24]
+
+
+def nutrition(con):
+    return {r["recipe"]: r for r in con.execute("SELECT * FROM nutrition")}
+
+
+def estimate(rid):
+    with session() as con:
+        recipe = load(con, rid)
+    found = importer.estimate(recipe)
+    with session() as con:
+        con.execute("INSERT OR REPLACE INTO nutrition VALUES (?,?,?)", (rid, basis(recipe), json.dumps(found)))
+        return load(con, rid)
+
+
+def public(row, rated=(), foods=None):
+    recipe, food = json.loads(row["data"]), (foods or {}).get(row["id"])
     return {
-        **json.loads(row["data"]),
+        **recipe,
+        "nutrition": json.loads(food["data"]) if food and food["basis"] == basis(recipe) else None,
         "id": row["id"], "image": row["image"], "favorite": bool(row["favorite"]),
         "example": bool(row["example"]), "rev": row["rev"],
         "created": row["created"], "updated": row["updated"],
@@ -292,7 +317,7 @@ def check_pin(saved, pin, address):
 def write_backup(target):
     with session() as con:
         rows = {name: [dict(r) for r in con.execute(f"SELECT * FROM {name}")]
-                for name in ("recipes", "plan", "ratings", "bought")}
+                for name in ("recipes", "plan", "ratings", "bought", "nutrition")}
         rows["settings"] = {key: setting(con, key) for key in ("staples", "aisles")}
     with zipfile.ZipFile(target, "w") as z:
         z.writestr("kochbuch.json", json.dumps({"format": 1, **rows}, ensure_ascii=False))
@@ -309,8 +334,9 @@ def read_backup(source):
                 data = json.loads(f.read(256 * 1024 * 1024))
             if not isinstance(data, dict) or data.get("format") != 1:
                 raise ValueError
-            recipes, plan, rated, bought = ([r for r in data.get(k, []) if isinstance(r, dict)]
-                                            for k in ("recipes", "plan", "ratings", "bought"))
+            recipes, plan, rated, bought, foods = (
+                [r for r in data.get(k, []) if isinstance(r, dict)]
+                for k in ("recipes", "plan", "ratings", "bought", "nutrition"))
             extra = data.get("settings") if isinstance(data.get("settings"), dict) else {}
             for name in {r.get("image") for r in recipes}:
                 if isinstance(name, str) and IMAGE_NAME.fullmatch(name) and not (IMAGES / name).exists():
@@ -367,6 +393,15 @@ def read_backup(source):
                 con.execute("INSERT OR IGNORE INTO ratings VALUES (?,?,?,?,?)",
                             (str(n.get("id"))[:40], rid, number(n.get("stars"), 0, 5, 0), text(n.get("text"), 1000),
                              number(n.get("created"), 0, now(), now())))
+        for f in foods:
+            rid = same.get(f.get("recipe"), f.get("recipe"))
+            try:
+                each = {k: number(json.loads(f.get("data"))[k], 0, 20000, 0) for k in ("kcal", "protein", "fat", "carbs")}
+            except (TypeError, KeyError, ValueError):
+                continue
+            if rid in known:
+                con.execute("INSERT OR IGNORE INTO nutrition VALUES (?,?,?)",
+                            (rid, text(f.get("basis"), 40), json.dumps(each)))
         for b in bought:
             if text(b.get("key"), 200) and text(b.get("name"), 200):
                 con.execute("INSERT OR IGNORE INTO bought VALUES (?,?,?,?)",
@@ -527,6 +562,59 @@ def import_recipe(source, names):
     return {**recipe, "image": image}
 
 
+# --- Timer aufs Handy ----------------------------------------------------------
+# Läuft auf dem Server, damit sich ein Timer auch bei gesperrtem Handy meldet. Die Timer
+# stehen in den Einstellungen und überstehen so einen Neustart.
+timer_wake = threading.Condition()
+
+
+def start_timer(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    seconds = number(raw.get("seconds"), 0, 7 * 86400, 0)
+    if not seconds or not phone.valid(raw.get("phone")):
+        raise ApiError(400, "Für diesen Timer fehlt das Handy.")
+    timer = {"id": secrets.token_hex(8), "end": now() + seconds * 1000, "phone": raw["phone"],
+             "loud": raw.get("loud") is True, "label": text(raw.get("label"), 200) or "Fertig"}
+    with timer_wake:
+        with session() as con:
+            waiting = setting(con, "timers") or []
+            if len(waiting) >= 50:
+                raise ApiError(429, "Es laufen schon sehr viele Timer.")
+            set_setting(con, "timers", [*waiting, timer])
+        timer_wake.notify()
+    return timer["id"]
+
+
+def stop_timer(tid):
+    with timer_wake, session() as con:
+        set_setting(con, "timers", [t for t in setting(con, "timers") or [] if t["id"] != tid])
+
+
+def ring(timer):
+    for wait in (3, 10, 30, 0):
+        try:
+            return phone.ring(timer["phone"], "Timer fertig", timer["label"], timer["loud"])
+        except (OSError, ValueError) as err:
+            print("TIMER-FEHLER", repr(err), flush=True)
+            time.sleep(wait)
+
+
+def watch_timers():
+    while True:
+        with timer_wake:
+            with session() as con:
+                waiting = setting(con, "timers") or []
+                due = [t for t in waiting if t["end"] <= now()]
+                if due:
+                    set_setting(con, "timers", [t for t in waiting if t not in due])
+            if not due:
+                # Höchstens eine Minute schlafen, falls sich die Uhr des Geräts verstellt.
+                timer_wake.wait(min([60, *(max(.05, (t["end"] - now()) / 1000) for t in waiting)]))
+        for timer in due:
+            if now() - timer["end"] < 30 * 60_000:   # nach einem langen Ausfall nicht mehr melden
+                threading.Thread(target=ring, args=(timer,), daemon=True).start()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "Kochbuch"
@@ -662,8 +750,8 @@ class Handler(BaseHTTPRequestHandler):
                 rows = con.execute(
                     "SELECT * FROM recipes WHERE deleted IS NULL ORDER BY created DESC"
                 ).fetchall()
-                rated = ratings(con)
-            return self.reply(200, [public(r, rated.get(r["id"], ())) for r in rows])
+                rated, foods = ratings(con), nutrition(con)
+            return self.reply(200, [public(r, rated.get(r["id"], ()), foods) for r in rows])
         if path == "api/trash":
             with session() as con:
                 rows = con.execute(
@@ -689,6 +777,8 @@ class Handler(BaseHTTPRequestHandler):
                 pin, free = setting(con, "pin"), setting(con, "cloudflare")
             return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION, "cloudflare": bool(free),
                                     "open": not pin or self.inside() or self.has_key(pin)})
+        if path == "api/phones":
+            return self.reply(200, phone.phones())
         if path == "api/backup":
             return self.send_backup()
         if path == "api/import":
@@ -784,6 +874,29 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute("DELETE FROM recipes WHERE id=? AND deleted IS NOT NULL", (rid,))
                 tidy()
                 self.reply(200, {"ok": True})
+            case ("POST", "api", "timers"):
+                self.reply(201, {"id": start_timer(self.json())})
+            case ("DELETE", "api", "timers", tid):
+                self.json()
+                stop_timer(tid)
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "phones", "test"):
+                raw = self.json()
+                raw = raw if isinstance(raw, dict) else {}
+                if not phone.valid(raw.get("phone")):
+                    raise ApiError(400, "Wähle zuerst ein Handy aus.")
+                try:
+                    phone.ring(raw["phone"], "Kochbuch", "So meldet sich ein Timer.", raw.get("loud") is True)
+                except (OSError, ValueError) as err:
+                    print("TIMER-FEHLER", repr(err), flush=True)
+                    raise ApiError(502, "Home Assistant konnte dieses Handy nicht erreichen.") from None
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "recipes", rid, "nutrition"):
+                self.json()
+                with session() as con:
+                    if not load(con, rid)["ingredients"]:
+                        raise ApiError(400, "Trage zuerst Zutaten ein.")
+                self.reply(202, {"job": start_job(estimate, rid)})
             case ("POST", "api", "recipes", rid, "ratings"):
                 raw = self.json()
                 raw = raw if isinstance(raw, dict) else {}
@@ -932,5 +1045,6 @@ if __name__ == "__main__":
     mimetypes.add_type("image/webp", ".webp")
     setup()
     importer.tidy()
+    threading.Thread(target=watch_timers, daemon=True).start()
     print(f"Kochbuch läuft auf Port {PORT}, Daten in {DATA}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

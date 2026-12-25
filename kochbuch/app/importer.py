@@ -33,6 +33,7 @@ IDEA_PROMPT = (Path(__file__).parent / "ideen-auftrag.txt").read_text("utf-8")
 LIST_PROMPT = (Path(__file__).parent / "zettel-auftrag.txt").read_text("utf-8")
 PICTURE_PROMPT = (Path(__file__).parent / "bild-auftrag.txt").read_text("utf-8")
 LOOK_PROMPT = (Path(__file__).parent / "bild-beschreibung.txt").read_text("utf-8")
+FOOD_PROMPT = (Path(__file__).parent / "naehrwert-auftrag.txt").read_text("utf-8")
 IDEA_NOTE = "Vorschlag der KI, noch nicht nachgekocht."
 MAX_PAGE = 6 * 1024 * 1024
 MAX_TEXT = 40_000
@@ -267,6 +268,15 @@ LIST_STRUCTURE = {
 }
 
 
+FOOD_STRUCTURE = {
+    "moeglich": field("true, wenn sich die Zutaten einschätzen lassen", {"boolean": {}}),
+    "rechnung": field("Je Zutat eine Zeile: Menge in Gramm, Kilokalorien", {"text": {"multiline": True}}),
+    **{key: field(f"{what} im ganzen Rezept", {"number": {"min": 0, "max": 1000000}}) for key, what in (
+        ("kcal", "Kilokalorien"), ("eiweiss", "Gramm Eiweiß"), ("fett", "Gramm Fett"),
+        ("kohlenhydrate", "Gramm Kohlenhydrate"))},
+}
+
+
 def ask_service(action, call, entities):
     """Ruft einen KI-Dienst auf und gibt seine Antwort zurück."""
     # Bei mehreren Diensten gilt die Auswahl unter Einstellungen > System > KI. Ist dort nichts
@@ -415,6 +425,21 @@ def suggest(wish, staples=()):
     recipe, _ = from_ai(data)
     recipe["notes"] = "\n".join(filter(None, [IDEA_NOTE, recipe["notes"]]))
     return recipe
+
+
+def estimate(recipe):
+    """Schätzt die Nährwerte und gibt sie für eine Portion zurück."""
+    about = "\n".join([f"Name: {recipe['title']}", f"Ergibt: {recipe['servings']} {recipe['unit']}",
+                       f"Zutaten:\n{recipe['ingredients']}", f"Zubereitung:\n{recipe['steps'][:6000]}"])
+    data = generate("Kochbuch Nährwerte", f"{FOOD_PROMPT}\n<rezept>\n{about}\n</rezept>", FOOD_STRUCTURE)
+    try:
+        each = {ours: float(data.get(theirs) or 0) / recipe["servings"] for ours, theirs in (
+            ("kcal", "kcal"), ("protein", "eiweiss"), ("fat", "fett"), ("carbs", "kohlenhydrate"))}
+    except (TypeError, ValueError):
+        raise ImportFailed("Die Antwort des KI-Dienstes war nicht lesbar. Versuche es noch einmal.") from None
+    if data.get("moeglich") is False or not 1 <= each["kcal"] <= 20000 or min(each.values()) < 0:
+        raise ImportFailed("Aus diesen Zutaten lassen sich keine Nährwerte schätzen. Ergänze vielleicht Mengen.")
+    return {k: round(v / 10) * 10 if k == "kcal" and v >= 50 else round(v) for k, v in each.items()}
 
 
 def read_list(images=(), text=""):
