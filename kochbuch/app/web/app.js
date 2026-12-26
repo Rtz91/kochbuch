@@ -1,6 +1,6 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
-   Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
+   Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizzen Pizza-Seite, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
    #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
@@ -305,7 +305,7 @@ let depth = history.state?.d || 0;
 function track() {
   if (history.state?.d == null) history.replaceState({ d: ++depth }, ''); else depth = history.state.d;
 }
-const TABS = [['', 'book', 'Rezepte'], ['woche', 'week', 'Woche'], ['ki', 'spark', 'KI-Koch'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
+const TABS = [['', 'book', 'Rezepte'], ['pizzen', 'pizza', 'Pizza'], ['woche', 'week', 'Woche'], ['ki', 'spark', 'KI-Koch'], ['einkauf', 'cart', 'Einkauf'], ['mehr', 'more', 'Mehr']];
 // Die Leiste bleibt beim Seitenwechsel stehen und wird nicht neu gebaut.
 const bar = document.createElement('nav');
 bar.className = 'tabs';
@@ -358,7 +358,7 @@ function home() {
   if (!filters.includes(view.filter)) view.filter = 'Alle';
   mount(`
     <header class="top"><div>
-      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><a class="round" href="#pizza" aria-label="Pizzateig-Rechner" title="Pizzateig-Rechner">${icon('pizza')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
+      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
       <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
     </div></header>
     <main>
@@ -380,6 +380,12 @@ function home() {
   });
 }
 
+const cards = list => list.map((r, i) => {
+  const time = r.prep + r.cook, score = scoreOf(r);
+  const sub = [score ? `★ ${score.toLocaleString('de-DE', { maximumFractionDigits: 1 })}` : '', time ? minutes(time) : '', r.from ? `von ${r.from}` : r.categories[0]].filter(Boolean).join(', ');
+  return `<a class="card" href="#r-${r.id}"><div class="pic">${picture(r, i < 4)}${r.example ? '<span class="badge">Beispiel</span>' : ''}${r.favorite ? `<span class="heart"><span class="vh">Favorit</span>${icon('heart')}</span>` : ''}</div><h2>${esc(r.title)}</h2><p>${esc(sub)}</p></a>`;
+}).join('');
+
 function results() {
   const found = matches();
   const examples = recipes.some(r => r.example);
@@ -388,12 +394,7 @@ function results() {
   html += loadError ? `<div class="error"><p>${esc(loadError)}</p><button class="link" id="retry">Erneut versuchen</button></div>` : '';
   if (found.length) {
     html += `<div class="note"><span>${found.length === 1 ? '1 Rezept' : `${found.length} Rezepte`}</span>${examples ? '<button class="link" id="noex">Beispiele entfernen</button>' : ''}</div>
-      <div class="grid">${found.map((r, i) => {
-        const time = r.prep + r.cook;
-        const score = scoreOf(r);
-        const sub = [score ? `★ ${score.toLocaleString('de-DE', { maximumFractionDigits: 1 })}` : '', time ? minutes(time) : '', r.from ? `von ${r.from}` : r.categories[0]].filter(Boolean).join(', ');
-        return `<a class="card" href="#r-${r.id}"><div class="pic">${picture(r, i < 4)}${r.example ? '<span class="badge">Beispiel</span>' : ''}${r.favorite ? `<span class="heart"><span class="vh">Favorit</span>${icon('heart')}</span>` : ''}</div><h2>${esc(r.title)}</h2><p>${esc(sub)}</p></a>`;
-      }).join('')}</div>`;
+      <div class="grid">${cards(found)}</div>`;
   } else if (recipes.length) {
     html += `<div class="empty"><h2>Nichts gefunden</h2><p>Versuche ein anderes Wort oder einen anderen Filter. Die Suche schaut auch in die Zutaten.</p><button class="btn" id="reset">Alle Rezepte zeigen</button></div>`;
   } else if (!loadError) {
@@ -1066,7 +1067,6 @@ let access = null;                   // zuletzt bekannter Stand, damit die Seite
 const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
-      <a href="#pizza">${icon('pizza')}<span><b>Pizzateig-Rechner</b><small>Mehl, Wasser, Salz und Hefe berechnen</small></span></a>
       <a href="#timer">${icon('clock')}<span><b>Laufende Timer</b><small>Alle Timer und Erinnerungen sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
@@ -1659,7 +1659,8 @@ let holding = null;
 const release = () => { clearTimeout(holding); holding = null; };
 ['pointerdown', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'focusin', 'scroll', 'blur'].forEach(type => addEventListener(type, release, { capture: true, passive: true }));
 
-function pizza() {
+// Zuletzt eingestellter Teig, auch aus älteren Ständen.
+function savedDough() {
   const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, phases: [5, 15, 8], ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
   const p = saved && PIZZA[saved.style] && (RISE[saved.rise] || saved.rise === 'plan') ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
@@ -1667,6 +1668,29 @@ function pizza() {
     p.phases = Array.from({ length: saved.rounds * 2 - 1 }, (_, i) => i % 2 ? saved.rest : saved.knead);
     p.rounds = undefined;
   }
+  return p;
+}
+
+/* Die Pizza-Seite: Teig, laufender Zeitplan und alle Rezepte rund um Pizza. */
+function pizzaPage() {
+  const p = savedDough(), d = doughFor(p), rise = riseOf(p), known = Boolean(store.get('kochbuch-pizza'));
+  const planned = p.rise === 'plan' && !rise.problem && rise.steps.at(-1)[0] > Date.now() ? rise.steps : null;
+  const about = recipes.filter(r => plain([r.title, ...r.categories, ...r.tags].join(' ')).includes('pizza'));
+  const isDough = r => r.categories.includes('Grundrezept') || /teig/.test(plain(r.title));
+  const group = (name, list) => list.length ? `<h2 class="share">${name}</h2><div class="grid even">${cards(list)}</div>` : '';
+  const what = [`${p.count} × ${p.weight} g`, PIZZA[p.style].name, p.method === 'direct' ? '' : `mit ${METHOD[p.method]}`, `${percent(p.water)} Wasser`].filter(Boolean).join(', ');
+  mount(`<header class="top slim"><div><div class="bar"><h1>Pizza</h1></div></div></header><main class="page">
+    <section class="tip plainbox"><h2>${known ? 'Dein Teig' : 'Pizzateig'}</h2><p>${esc(what)}</p>
+      <dl class="facts">${[['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])].map(([n, v, u]) => `<div><dt>${n}</dt><dd>${grams(v)} ${u}</dd></div>`).join('')}</dl>
+      <a class="btn main wide" href="#pizza">${icon('pizza')}Teig berechnen</a></section>
+    ${planned ? `<h2 class="share">Zeitplan</h2><ol class="times">${planned.map(([t, step]) => `<li class="${t < Date.now() ? 'past' : ''}"><time>${clock(t)}</time><span>${esc(step)}</span></li>`).join('')}</ol>` : ''}
+    ${group('Pizzarezepte', about.filter(r => !isDough(r)))}${group('Teige', about.filter(isDough))}
+    ${about.length ? '' : '<h2 class="share">Pizzarezepte</h2>'}<p class="hint" id="pizzahint">Hier erscheint jedes Rezept mit „Pizza“ im Namen, in den Kategorien oder den Stichworten.</p>
+    <a class="btn wide" href="#plus">${icon('plus')}Rezept hinzufügen</a></main>`);
+}
+
+function pizza() {
+  const p = savedDough();
   const freshPlan = () => {
     const begin = new Date(Math.ceil(Date.now() / 900_000) * 900_000);
     if (begin.getHours() >= 21) begin.setDate(begin.getDate() + 1);
@@ -1848,7 +1872,7 @@ function pizza() {
   $('#advise').onclick = () => { p.own = null; paint(); };
   $('#less').onclick = () => { p.count = Math.max(1, p.count - 1); paint(); };
   $('#more').onclick = () => { p.count = Math.min(60, p.count + 1); paint(); };
-  $('#cancel').onclick = () => goBack('');
+  $('#cancel').onclick = () => goBack('pizzen');
   $('#back0').onclick = () => { store.set('kochbuch-pizza', null); pizza(); };
   $('#keep').onclick = async () => {
     if (!await mayReplaceDraft()) return;
@@ -1987,7 +2011,7 @@ let last = null, drawn = null;       // drawn: Adresse der gezeigten Ansicht
 function render() {
   drawn = location.hash;
   const hash = location.hash.slice(1);
-  const tabbed = !locked && /^(|ki|einkauf|mehr|woche(-.*)?)$/.test(hash);
+  const tabbed = !locked && /^(|pizzen|ki|einkauf|mehr|woche(-.*)?)$/.test(hash);
   document.body.classList.toggle('tabbed', tabbed);
   document.body.classList.toggle('timing', hash === 'timer');
   markTab(hash, tabbed);
@@ -2004,6 +2028,7 @@ function render() {
   if (hash === 'plus') add();
   else if (hash === 'zettel') readSlip();
   else if (hash === 'pizza') pizza();
+  else if (hash === 'pizzen') pizzaPage();
   else if (hash === 'woche') week(today());
   else if (planned && hash.startsWith('woche')) week(planned);
   else if (planned) choose(plan.filter(p => p.day >= planned && p.day >= today() && p.day <= plus(planned, 6) && find(p.recipe)).map(p => ({ r: find(p.recipe), factor: p.servings / find(p.recipe).servings })), 'Für alle Gerichte, die diese Woche noch kommen', 'woche');
@@ -2019,7 +2044,7 @@ function render() {
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }

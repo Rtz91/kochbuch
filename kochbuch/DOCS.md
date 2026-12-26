@@ -57,7 +57,7 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 ## Pizzateig-Rechner
 
-Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.
+Der Reiter **Pizza** sammelt alles rund um Pizza: deinen zuletzt eingestellten Teig, den laufenden Zeitplan und alle Rezepte mit „Pizza“ im Namen, in den Kategorien oder den Stichworten. **Teig berechnen** öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Pizzaart und Gehzeit und legt auf Wunsch ein Rezept daraus an. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.
 
 Mit **Nach Uhrzeit** gibst du an, wann du den Teig ansetzt und wann er fertig sein soll. Der Rechner entscheidet dann, ob der Teig in der Küche oder im Kühlschrank geht, passt die Hefe an und zeigt einen Zeitplan. **Aufs Handy erinnern** meldet jeden Schritt über die App von Home Assistant, das Handy wählst du unter **Mehr > Timer**. Möglich sind rund 2 Stunden bis 4 Tage. Zwischen den festen Gehzeiten sind die Hefemengen gerechnete Richtwerte.
 
