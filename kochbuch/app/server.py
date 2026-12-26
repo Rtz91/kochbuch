@@ -27,7 +27,7 @@ import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.27.0"
+VERSION = "0.27.1"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -114,14 +114,22 @@ def setup():
             # basis merkt sich, für welche Zutaten die Schätzung gilt. Ändern sie sich, zählt sie nicht mehr.
             con.execute("CREATE TABLE nutrition (recipe TEXT PRIMARY KEY, basis TEXT NOT NULL, data TEXT NOT NULL)")
         if version < 6:
-            for row in con.execute("SELECT id, data FROM recipes").fetchall():
-                old = json.loads(row["data"])
-                new = water_first(old)
-                if new:
-                    con.execute("UPDATE recipes SET data = ?, rev = rev + 1 WHERE id = ?", (json.dumps(new, ensure_ascii=False), row["id"]))
-                    con.execute("UPDATE nutrition SET basis = ? WHERE recipe = ? AND basis = ?", (basis(new), row["id"], basis(old)))
+            rewrite(con, water_first)
             con.execute("PRAGMA user_version = 6")
+        if version < 7:
+            rewrite(con, in_stages)
+            con.execute("PRAGMA user_version = 7")
     tidy()
+
+
+def rewrite(con, change):
+    """Verbessert gespeicherte Rezepte einmalig. change liefert das neue Rezept oder None, wenn es nicht passt."""
+    for row in con.execute("SELECT id, data FROM recipes").fetchall():
+        old = json.loads(row["data"])
+        new = change(old)
+        if new:
+            con.execute("UPDATE recipes SET data = ?, rev = rev + 1 WHERE id = ?", (json.dumps(new, ensure_ascii=False), row["id"]))
+            con.execute("UPDATE nutrition SET basis = ? WHERE recipe = ? AND basis = ?", (basis(new), row["id"], basis(old)))
 
 
 def water_first(recipe):
@@ -141,6 +149,29 @@ def water_first(recipe):
     steps = re.sub(r"im aufgehobenen Wasser (auflösen|verrühren)", "mit dem beiseitegestellten Wasser anrühren", steps)
     items = f"{items[:water.start()]}{total - later} ml Wasser\n{later} ml Wasser (zum Anrühren){items[water.end():]}"
     return {**recipe, "steps": steps, "ingredients": items}
+
+
+def in_stages(recipe):
+    """Pizzateig aus dem Rechner bis 0.27.0: Schritte bis zur nächsten Wartezeit zusammenlegen, wie inStages in app.js.
+    Teige mit eigenen Schritten bleiben, wie sie sind."""
+    lines = [line.strip() for line in recipe.get("steps", "").split("\n") if line.strip()]
+    known = (
+        "Den Sauerteig ", "Für die Biga ", "Abgedeckt ", "Die Biga in kleine", "Das Wasser zum Anrühren", "Das Mehl mit dem ",
+        "Die Hefe ", "Salz ", "Noch einmal ", "Den Teig in ", "Vor dem Backen ", "Den Pizzaofen ", "90 Sekunden backen und die Pizza dabei",
+    )
+    if len(lines) < 3 or not lines[-1].startswith(known[-1]) or not all(line.startswith(known) for line in lines):
+        return None
+    stages, waited = [], True
+    for line in lines:
+        text = line.replace(" In der Pause baut sich das Glutengerüst auf, und der Teig entspannt sich.", "")
+        text = text.replace(" Es kommt erst nach der Ruhezeit in den Teig.", "")
+        text = text.replace(" ruhen lassen. Bei dieser Autolyse quillt das Mehl, und der Teig lässt sich danach leichter kneten.", " ruhen lassen (Autolyse).")
+        if waited:
+            stages.append(text)
+        else:
+            stages[-1] += " " + text
+        waited = line.startswith(("Abgedeckt ", "Vor dem Backen ", "Den Sauerteig auffrischen "))
+    return {**recipe, "steps": "\n".join(stages)}
 
 
 def tidy():

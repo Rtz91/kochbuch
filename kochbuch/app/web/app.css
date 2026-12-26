@@ -113,6 +113,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.2;stro
 .slides section>div{margin:auto;width:100%;max-width:760px}
 .slides h2{font-size:22px;color:var(--yolk);margin-bottom:14px}
 .slides .say{font:600 clamp(25px,6.6vw,42px)/1.32 Figtree,system-ui,sans-serif}
+.slides .say.long{font-size:clamp(21px,5.6vw,34px);line-height:1.42}
 .slides .need{list-style:none;padding:0;margin:26px 0 0;display:flex;flex-wrap:wrap;gap:8px}
 .slides .need li{background:#ffffff1f;border-radius:16px;padding:7px 14px;font-size:18px}
 .cook .ing label{border-color:#ffffff2e;font-size:19px}

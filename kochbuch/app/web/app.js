@@ -209,7 +209,7 @@ const LATER = /^wasser \(zum anrühren\)/i;
 function neededFor(step, items) {
   const wordsIn = plain(step).split(/[^a-z0-9]+/);
   // Bei der Autolyse gibt es zweimal Wasser. Jeder Schritt zeigt nur das, was er braucht.
-  const later = /anrühren/i.test(step), split = items.some(it => LATER.test(it.name));
+  const later = /anrühren/i.test(step), both = later && /übrigen Wasser/i.test(step), split = !both && items.some(it => LATER.test(it.name));
   return items.filter(it => it.name && !(split && /^wasser/i.test(it.name) && LATER.test(it.name) !== later) && plain(it.name).split(/[,(]/)[0].split(/[^a-z0-9]+/).some(w => {
     if (FILLER.test(w)) return false;
     if (/^ei(er)?$/.test(w)) return wordsIn.some(x => /^ei(er|ern)?$/.test(x));
@@ -1209,7 +1209,7 @@ async function stayAwake(on) {
 /* Angefangenes Kochen. Je Rezept merkt sich das Gerät Schritt und Portionen, vier Tage lang, denn ein Teig geht
    gern über Nacht. open heißt: Die Kochansicht stand noch offen, als die App verschwand. */
 const COOKING = 'kochbuch-kochen';
-const cooking = () => Object.fromEntries(Object.entries(store.get(COOKING) || {}).filter(([, c]) => c.at > Date.now() - 4 * 86400_000));
+const cooking = () => Object.fromEntries(Object.entries(store.get(COOKING) || {}).filter(([, c]) => c.at > Date.now() - 4 * 86400_000 && c.count));
 const keepCooking = all => store.set(COOKING, Object.keys(all).length ? all : null);
 function setCooking(id, entry) {
   const all = cooking();
@@ -1225,12 +1225,12 @@ function closeCooking() {
 // Nach einem Neustart der App geht es dort weiter, wo die Kochansicht offen war.
 function reopenCooking() {
   if (location.hash.length > 1) return;
-  const [id] = Object.entries(cooking()).filter(([id, c]) => c.open && c.n && c.at > Date.now() - 12 * 3600_000 && find(id)).sort((a, b) => b[1].at - a[1].at)[0] || [];
+  const [id] = Object.entries(cooking()).filter(([id, c]) => c.open && c.at > Date.now() - 12 * 3600_000 && find(id) && cookingStep(find(id))).sort((a, b) => b[1].at - a[1].at)[0] || [];
   if (id) history.replaceState({ d: 0 }, '', `#koch-${id}`);
 }
 function cookingStep(r) {
   const c = cooking()[r.id], count = stepsOf(r).length;
-  if (!c?.n || !count) return null;
+  if (!c?.n || c.count !== count) return null;   // nach dem Bearbeiten passt die Stelle nicht mehr
   return { step: Math.min(count, c.n + (parseIngredients(r.ingredients).length ? 0 : 1)), count };
 }
 function cookingRows() {
@@ -1257,17 +1257,17 @@ function cook(r) {
       ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul></div></section>` : ''}
       ${steps.map((s, i) => {
         const need = neededFor(s, items);
-        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
+        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
       }).join('')}
     </div>
     <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
   const box = $('.slides'), bars = $$('.prog i');
-  let at = Math.min(cooking()[r.id]?.n ?? 0, pages - 1);
+  let at = Math.min(cookingStep(r) ? cooking()[r.id].n : 0, pages - 1);
   const paint = () => {
     bars.forEach((b, i) => b.classList.toggle('on', i <= at));
     $('#prev').disabled = at === 0;
     $('#next').textContent = at === pages - 1 ? 'Fertig' : at === 0 && off ? 'Los geht’s' : 'Weiter';
-    setCooking(r.id, { n: at, at: Date.now(), servings: servings.get(r.id), open: true });
+    setCooking(r.id, { n: at, count: steps.length, at: Date.now(), servings: servings.get(r.id), open: true });
   };
   const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
   let settle;
@@ -1707,11 +1707,15 @@ const span = n => n === 1 ? '1 Minute' : `${n} Minuten`;
 const pauses = p => p.phases.reduce((sum, n, i) => sum + (i % 2 ? n : 0), 0);
 function kneading(p, extra) {
   return p.phases.map((n, i) => {
-    if (i % 2) return `Abgedeckt ${span(n)} ruhen lassen.${i === 1 ? ' In der Pause baut sich das Glutengerüst auf, und der Teig entspannt sich.' : ''}`;
+    if (i % 2) return `Abgedeckt ${span(n)} ruhen lassen.`;
     const last = i === p.phases.length - 1;
     return `${i ? 'Noch einmal' : `Salz${extra} zugeben und`} ${span(n)} kneten${last ? ', bis der Teig glatt und elastisch ist. Er ist fertig, wenn du ein kleines Stück dünn ausziehen kannst, ohne dass es gleich reißt.' : i ? '.' : '. Der Teig darf noch rau sein.'}`;
   });
 }
+
+// Ein Schritt reicht bis zur nächsten Wartezeit. So blättert man beim Kochen nur, wenn wirklich etwas Neues kommt.
+const WAITS = /^(Abgedeckt|Vor dem Backen|Den Sauerteig auffrischen) /;
+const inStages = lines => lines.reduce((all, line, i) => { if (!i || WAITS.test(lines[i - 1])) all.push(line); else all[all.length - 1] += ` ${line}`; return all; }, []);
 
 function pizzaRecipe(p) {
   const d = doughFor(p), rise = riseOf(p), leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
@@ -1722,13 +1726,13 @@ function pizzaRecipe(p) {
     servings: p.count, unit: 'Pizzen', prep: (isBiga(p) ? 25 : 15) + p.phases.reduce((a, b) => a + b) - pauses(p), cook: 2 * p.count, difficulty: 'einfach',
     ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)`, `${grams(d.water - later)} ml Wasser`, later ? `${later} ml Wasser (zum Anrühren)` : '', `${grams(d.salt)} g Salz`,
       `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
-    steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.'] : []),
+    steps: inStages([...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.'] : []),
       ...(isBiga(p) ? [`Für die Biga ${grams(d.lift)} g ${leaven.part} in ${grams(d.firstWater)} ml Wasser auflösen und mit ${grams(d.first)} g Mehl nur kurz vermischen, bis grobe Streusel entstehen. Nicht kneten.`,
         `Abgedeckt ${lasting(rise.biga)} bei etwa ${p.temp} °C reifen lassen. Die Biga ist fertig, wenn sie deutlich aufgegangen ist und angenehm säuerlich riecht.`,
         `Die Biga in kleine Stücke zupfen. ${p.biga < 100 ? 'Das übrige Mehl zugeben und die' : 'Die'} übrigen ${grams(d.water - d.firstWater)} ml Wasser nach und nach untermischen.`]
-      : p.method === 'auto' ? ['Das Wasser zum Anrühren abmessen und beiseitestellen. Es kommt erst nach der Ruhezeit in den Teig.',
+      : p.method === 'auto' ? ['Das Wasser zum Anrühren abmessen und beiseitestellen.',
         'Das Mehl mit dem übrigen Wasser grob vermischen, bis kein trockenes Mehl mehr zu sehen ist.',
-        `Abgedeckt ${span(p.auto)} ruhen lassen. Bei dieser Autolyse quillt das Mehl, und der Teig lässt sich danach leichter kneten.`,
+        `Abgedeckt ${span(p.auto)} ruhen lassen (Autolyse).`,
         `${sour ? 'Den Sauerteig' : 'Die Hefe'} mit dem beiseitegestellten Wasser anrühren und in den Teig einarbeiten.`]
       : sour ? ['Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.'] : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
       ...kneading(p, d.oil ? ' und Olivenöl' : ''),
@@ -1737,7 +1741,7 @@ function pizzaRecipe(p) {
           p.fridge && `Abgedeckt ${forTimer(p.fridge)} in den Kühlschrank stellen.`,
           p.out && (p.fridge ? `Vor dem Backen ${forTimer(p.out)} bei Raumtemperatur warm werden lassen.` : `Abgedeckt weitere ${forTimer(p.out)} gehen lassen.`)].filter(Boolean)
         : [`Abgedeckt ${rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
-      ...BAKE].join('\n'),
+      ...BAKE]).join('\n'),
     notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || rise.long}${rise.cold ? ' im Kühlschrank' : ''}. ${isBiga(p) ? `In der Biga stecken ${p.biga} % vom Mehl. Die Mengen in den Schritten gelten für ${p.count} ${p.count === 1 ? 'Pizza' : 'Pizzen'}. ` : ''}${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold && !isBiga(p) ? '' : ` für ${p.temp} °C${isBiga(p) ? '' : ' in der Küche'}`}.`}${rise.steps ? `\n\nZeitplan:\n${rise.steps.map(([t, what]) => `${clock(t, true)}: ${what}`).join('\n')}` : ''}`,
   };
 }
