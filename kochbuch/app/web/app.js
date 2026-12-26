@@ -1542,8 +1542,8 @@ const points = kind => Object.entries(RISE).filter(([, r]) => Boolean(r.cold) ==
 const localTime = t => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
 const lasting = h => h >= 2 ? `${Math.round(h)} Stunden` : `${Math.round(h * 12) * 5} Minuten`;
 const asleep = t => { const h = new Date(t).getHours(); return h >= 23 || h < 6; };
-const lastSteps = (p, end, cold) => [...(cold ? [[end - 3 * HOUR, 'Teig aus dem Kühlschrank nehmen']] : []),
-  [end - (p.oven === 'stone' ? 30 : 45) * 60_000, `${OVENS[p.oven]} aufheizen`], [end, 'Teig ist fertig, belegen und backen']];
+const lastSteps = (end, cold) => [...(cold ? [[end - 3 * HOUR, 'Teig aus dem Kühlschrank nehmen']] : []),
+  [end - 30 * 60_000, 'Pizzaofen aufheizen'], [end, 'Teig ist fertig, belegen und backen']];
 /* Mit Biga: Reife 12 bis 24 Stunden, 1 Stunde Ruhe nach dem Kneten, dann 3 bis 6 Stunden in der Küche
    oder 5 bis 48 Stunden im Kühlschrank. Gesucht ist die Aufteilung nahe an 16 Stunden ohne Arbeit in der Nacht. */
 function scheduledBiga(p) {
@@ -1561,7 +1561,7 @@ function scheduledBiga(p) {
     : !best ? 'Mehr als rund 3 Tage hält ein Teig mit Biga nicht gut durch. Starte später.' : '';
   const { biga, cold, last, knead, shape } = best || { biga: 16, last: 4, knead: start, shape: start };
   const steps = [[start, 'Biga ansetzen'], [knead, 'Biga mit den übrigen Zutaten verkneten'],
-    [shape, `${p.style === 'blech' ? 'Teig' : 'Kugeln'} formen${cold ? ' und in den Kühlschrank stellen' : ''}`], ...lastSteps(p, end, cold)].sort((a, b) => a[0] - b[0]);
+    [shape, `${p.style === 'blech' ? 'Teig' : 'Kugeln'} formen${cold ? ' und in den Kühlschrank stellen' : ''}`], ...lastSteps(end, cold)].sort((a, b) => a[0] - b[0]);
   return { problem, steps, night: steps.some(([t]) => asleep(t)), biga, cold: cold ? lasting(last) : '', first: '1 Stunde', second: lasting(last), long: lasting(last + 1) };
 }
 function scheduled(p) {
@@ -1581,7 +1581,7 @@ function scheduled(p) {
     if (+morning <= end - 1.5 * HOUR) shape = +morning; else if (+evening >= kneaded + HOUR / 2) shape = +evening;
   }
   const steps = [...(soak ? [[start, 'Mehl und Wasser für die Autolyse mischen'], [start + soak + 300_000, `${sour ? 'Sauerteig' : 'Hefe'} und Salz zugeben und kneten`]] : [[start, 'Teig mischen und kneten']]), [shape, cold ? `${round} und in den Kühlschrank stellen` : round],
-    ...lastSteps(p, end, cold)].sort((a, b) => a[0] - b[0]);
+    ...lastSteps(end, cold)].sort((a, b) => a[0] - b[0]);
   return { problem, steps, night: steps.some(([t]) => asleep(t)), cold: cold ? lasting(fridge) : '', first: lasting((shape - kneaded) / HOUR), second: lasting((end - shape) / HOUR),
     long: lasting(h), yeast: between(points(cold), cold ? fridge : h), sour: Math.round(cold ? (fridge > 60 ? 15 : 20) : 20 * (8 / h) ** .8) };
 }
@@ -1611,20 +1611,12 @@ function doughFor(p) {
 }
 const grams = n => (n >= 20 ? Math.round(n) : n >= 1 ? Math.round(n * 10) / 10 : Math.max(.01, Math.round(n * 100) / 100)).toLocaleString('de-DE', { useGrouping: false });
 
-// Backen je nach Ofen: Minuten pro Durchgang und die letzten beiden Schritte.
-const OVENS = { stone: 'Pizzaofen', home: 'Backofen' };
+// Backen im Pizzaofen: Minuten pro Durchgang und die letzten beiden Schritte.
 const BAKE = {
-  stone: {
-    neapel: [2, 'Den Pizzaofen aufheizen, bis der Stein 400 bis 450 °C heiß ist. Die Kugeln von der Mitte nach außen flach drücken, den Rand dick lassen und belegen.', '90 Sekunden backen und die Pizza dabei alle 20 bis 30 Sekunden drehen, bis der Rand braune Flecken hat.'],
-    duenn: [4, 'Den Pizzaofen aufheizen, bis der Stein etwa 400 °C heiß ist. Die Kugeln dünn ausrollen und belegen. Vor dem Backen die Flamme klein stellen.', '4 Minuten bei kleiner Flamme backen und die Pizza dabei öfter drehen, bis der Boden knusprig ist.'],
-    blech: [12, 'Den Pizzaofen aufheizen, bis der Stein etwa 340 °C heiß ist, dann die Flamme ganz klein stellen. Den Teig in einer geölten Form, die in den Ofen passt, flach drücken und belegen.', '12 Minuten vorne im Ofen backen, weg von der Flamme. Die Form am Anfang alle 2 Minuten drehen.'],
-  },
-  home: {
-    neapel: [10, 'Den Backofen mit Stein oder Blech so heiß wie möglich vorheizen. Die Kugeln von der Mitte nach außen flach drücken und belegen.', '8 Minuten backen, bis der Rand braune Flecken hat.'],
-    blech: [20, 'Den Backofen auf 230 °C vorheizen. Den Teig auf dem geölten Blech mit den Fingern flach drücken und belegen.', '20 Minuten backen, bis der Rand goldbraun ist.'],
-  },
+  neapel: [2, 'Den Pizzaofen aufheizen, bis der Stein 400 bis 450 °C heiß ist. Die Kugeln von der Mitte nach außen flach drücken, den Rand dick lassen und belegen.', '90 Sekunden backen und die Pizza dabei alle 20 bis 30 Sekunden drehen, bis der Rand braune Flecken hat.'],
+  duenn: [4, 'Den Pizzaofen aufheizen, bis der Stein etwa 400 °C heiß ist. Die Kugeln dünn ausrollen und belegen. Vor dem Backen die Flamme klein stellen.', '4 Minuten bei kleiner Flamme backen und die Pizza dabei öfter drehen, bis der Boden knusprig ist.'],
+  blech: [12, 'Den Pizzaofen aufheizen, bis der Stein etwa 340 °C heiß ist, dann die Flamme ganz klein stellen. Den Teig in einer geölten Form, die in den Ofen passt, flach drücken und belegen.', '12 Minuten vorne im Ofen backen, weg von der Flamme. Die Form am Anfang alle 2 Minuten drehen.'],
 };
-BAKE.home.duenn = BAKE.home.neapel;
 
 // p.phases wechselt ab: kneten, Pause, kneten … in Minuten.
 const span = n => n === 1 ? '1 Minute' : `${n} Minuten`;
@@ -1642,8 +1634,8 @@ function pizzaRecipe(p) {
   const shape = tray ? `Den Teig in ${p.count} ${p.count === 1 ? 'Stück' : 'Stücke'} teilen und locker rund formen.` : `Den Teig in ${p.count} ${p.count === 1 ? 'Kugel' : 'Kugeln'} zu je ${p.weight} g teilen und straff rund formen.`;
   return {
     ...EMPTY, title: PIZZA[p.style].title + (sour ? ' mit Sauerteig' : isBiga(p) ? ' mit Biga' : ''), categories: ['Grundrezept'], tags: ['Pizza'],
-    servings: p.count, unit: tray ? 'Bleche' : 'Pizzen', prep: (isBiga(p) ? 25 : 15) + p.phases.reduce((a, b) => a + b) - pauses(p), cook: BAKE[p.oven][p.style][0] * (p.oven === 'stone' ? p.count : 1), difficulty: 'einfach',
-    ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)${p.oven === 'home' ? ' oder Weizenmehl 550' : ''}`, `${grams(d.water)} ml Wasser`, `${grams(d.salt)} g Salz`,
+    servings: p.count, unit: tray ? 'Bleche' : 'Pizzen', prep: (isBiga(p) ? 25 : 15) + p.phases.reduce((a, b) => a + b) - pauses(p), cook: BAKE[p.style][0] * p.count, difficulty: 'einfach',
+    ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)`, `${grams(d.water)} ml Wasser`, `${grams(d.salt)} g Salz`,
       `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
     steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.'] : []),
       ...(isBiga(p) ? [`Für die Biga ${grams(d.lift)} g ${leaven.part} in ${grams(d.firstWater)} ml Wasser auflösen und mit ${grams(d.first)} g Mehl nur kurz vermischen, bis grobe Streusel entstehen. Nicht kneten.`,
@@ -1656,7 +1648,7 @@ function pizzaRecipe(p) {
       ...kneading(p, d.oil ? ' und Olivenöl' : ''),
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
         : [`Abgedeckt ${p.rise === 2 ? `${Math.max(30, 90 - pauses(p))} Minuten` : rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
-      ...BAKE[p.oven][p.style].slice(1)].join('\n'),
+      ...BAKE[p.style].slice(1)].join('\n'),
     notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || rise.long}${rise.cold ? ' im Kühlschrank' : ''}. ${isBiga(p) ? `In der Biga stecken ${p.biga} % vom Mehl. Die Mengen in den Schritten gelten für ${p.count} ${tray ? (p.count === 1 ? 'Blech' : 'Bleche') : p.count === 1 ? 'Pizza' : 'Pizzen'}. ` : ''}${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold && !isBiga(p) ? '' : ` für ${p.temp} °C${isBiga(p) ? '' : ' in der Küche'}`}.`}${rise.steps ? `\n\nZeitplan:\n${rise.steps.map(([t, what]) => `${clock(t, true)}: ${what}`).join('\n')}` : ''}`,
   };
 }
@@ -1668,7 +1660,7 @@ const release = () => { clearTimeout(holding); holding = null; };
 ['pointerdown', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'focusin', 'scroll', 'blur'].forEach(type => addEventListener(type, release, { capture: true, passive: true }));
 
 function pizza() {
-  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, oven: 'stone', phases: [5, 15, 8], ...PIZZA.neapel };
+  const base = { style: 'neapel', count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, phases: [5, 15, 8], ...PIZZA.neapel };
   const saved = store.get('kochbuch-pizza');
   const p = saved && PIZZA[saved.style] && (RISE[saved.rise] || saved.rise === 'plan') ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
   if (saved?.rounds) {   // Stand 0.11.0: gleiche Zeit für alle Runden
@@ -1692,7 +1684,6 @@ function pizza() {
       <section class="dough" aria-live="polite"><dl id="dough"></dl><p id="small"></p></section>
       <p id="split" hidden></p>
       <fieldset><legend>Welche Pizza?</legend>${chips('style', Object.entries(PIZZA).map(([k, v]) => [k, v.name]))}</fieldset>
-      <fieldset><legend>Worin backst du?</legend>${chips('oven', Object.entries(OVENS))}</fieldset>
       <fieldset><legend id="many"></legend><div class="serv"><button type="button" id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button type="button" id="more" aria-label="Mehr">${icon('plus')}</button></div></fieldset>
       <fieldset><legend>Wie willst du den Teig führen?</legend>${chips('method', Object.entries(METHOD))}<span class="hint" id="methodinfo"></span></fieldset>
       <div id="autobox">${num('auto', 'Dauer der Autolyse', 10, 60, 5)}</div>
@@ -1780,7 +1771,6 @@ function pizza() {
   };
   $$('[data-set]').forEach(b => b.onclick = () => {
     const { set, v } = b.dataset;
-    if (set === 'oven') { p.oven = v; paint(); return; }
     if (set !== 'style') p.own = null;
     if (set === 'method') {
       p.method = v;

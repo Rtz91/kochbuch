@@ -67,7 +67,7 @@ Bei der Teigführung hast du drei Möglichkeiten:
 - **Autolyse:** Mehl und Wasser ruhen zuerst 10 bis 60 Minuten ohne Hefe und Salz, voreingestellt sind 20.
 - **Biga:** Ein fester Vorteig mit 45 % Wasser und der ganzen Hefe reift 12 bis 24 Stunden. Du stellst ein, wie viel vom Mehl hineinkommt, voreingestellt ist die Hälfte. Der Rechner zeigt die Mengen für Biga und Hauptteig getrennt. Biga gibt es mit Hefe, nicht mit Sauerteig, und nicht für kurze Gehzeiten.
 
-Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und Backzeit im Rezept. Unter **Erweitert** stellst du jede Knetrunde und jede Pause einzeln ein, zum Beispiel 5 Minuten kneten, 15 Minuten Pause, 8 Minuten kneten.
+Temperatur und Backzeit im Rezept gelten für einen Pizzaofen. Unter **Erweitert** stellst du jede Knetrunde und jede Pause einzeln ein, zum Beispiel 5 Minuten kneten, 15 Minuten Pause, 8 Minuten kneten.
 
 ## Einkaufsliste
 
