@@ -97,6 +97,8 @@ const serverApi = {
   async canCook() { return (await this.call('GET', 'api/import')).ideen; },
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
   async estimate(id, signal) { return this.wait(await this.call('POST', `api/recipes/${id}/nutrition`), signal); },
+  climate() { return this.call('GET', 'api/climate'); },
+  setClimate(id) { return this.call('PUT', 'api/climate', { id }); },
   phones() { return this.call('GET', 'api/phones'); },
   phoneTest(phone, loud) { return this.call('POST', 'api/phones/test', { phone, loud }); },
   timers() { return this.call('GET', 'api/timers'); },
@@ -1042,6 +1044,32 @@ async function pickPhone() {
   try { phones = await api.phones(); } catch { return; }
   if (JSON.stringify(phones) !== before) paintPhones();
 }
+let climate = null;                  // zuletzt bekannte Temperatursensoren und der gewählte
+const loadClimate = async () => { if (api.climate) try { climate = await api.climate(); } catch { /* der letzte Stand bleibt */ } return climate; };
+const sensor = () => climate?.sensors.find(s => s.id === climate.chosen);
+const celsius = n => `${n.toLocaleString('de-DE', { maximumFractionDigits: 1 })} °C`;
+async function pickClimate() {
+  if (climate) paintClimate();
+  const before = JSON.stringify(climate);
+  await loadClimate();
+  if (climate && JSON.stringify(climate) !== before && document.activeElement !== $('#f-climate')) paintClimate();
+}
+function paintClimate() {
+  if (!$('#climate')) return;
+  const { sensors, chosen } = climate, gone = chosen && !sensor();
+  $('#climate').innerHTML = `<section class="tip plainbox"><h2>Küchentemperatur</h2>${sensors.length || gone ? `<label class="f" for="f-climate"><span>Sensor in der Küche</span><select id="f-climate"><option value="">Selbst eintragen</option>${gone ? `<option value="${esc(chosen)}" selected>${esc(chosen)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === chosen ? 'selected' : ''}>${esc(s.name)}${s.value == null ? '' : ` (${celsius(s.value)})`}</option>`).join('')}</select></label>
+    <p class="hint">Der Pizzateig-Rechner übernimmt den Wert und passt die Hefe daran an. Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keinen Temperatursensor.</p>'}</section>`;
+  if ($('#f-climate')) $('#f-climate').onchange = async e => {
+    const id = e.target.value;
+    try {
+      await api.setClimate(id); climate.chosen = id;
+      const dough = store.get('kochbuch-pizza');
+      if (dough && id) store.set('kochbuch-pizza', { ...dough, hand: false });
+      toast(id ? 'Sensor gewählt' : 'Temperatur trägst du selbst ein');
+    } catch (err) { toast(err.message); }
+    paintClimate();
+  };
+}
 function paintPhones() {
   if (!$('#phones')) return;
   const mine = store.get('handy') || {};
@@ -1072,14 +1100,14 @@ async function more() {
       <a href="#timer">${icon('clock')}<span><b>Laufende Timer</b><small>Alle Timer und Erinnerungen sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
-      <div id="phones"></div><div id="lists"></div><div id="house"></div></main>`);
+      <div id="phones"></div><div id="climate"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
     store.set('look', look || null);
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  pickList(); pickPhone();
+  pickList(); pickPhone(); pickClimate();
   if (!api.access) return;
   if (access) paintHouse(access);
   const before = JSON.stringify(access);
@@ -1671,6 +1699,11 @@ let holding = null;
 const release = () => { clearTimeout(holding); holding = null; };
 ['pointerdown', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'focusin', 'scroll', 'blur'].forEach(type => addEventListener(type, release, { capture: true, passive: true }));
 
+// Die gemessene Küchentemperatur gilt, solange niemand sie von Hand ändert (p.hand).
+function measured(p) {
+  const value = sensor()?.value;
+  if (value != null && !p.hand) p.temp = Math.min(32, Math.max(16, Math.round(value)));
+}
 // Zuletzt eingestellter Teig, auch aus älteren Ständen.
 function savedDough() {
   const base = { count: 4, rise: 24, rest: 1, fridge: 24, out: 3, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, phases: [5, 15, 8], ...NEAPEL };
@@ -1685,6 +1718,7 @@ function savedDough() {
   const p = saved && (RISE[saved.rise] || ['plan', 'hours'].includes(saved.rise)) ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
   if (p.style && p.style !== 'neapel') Object.assign(p, NEAPEL, { own: null });   // bis 0.22.0 gab es andere Pizzaarten
   p.style = undefined;
+  measured(p);
   if (saved?.rounds) {   // Stand 0.11.0: gleiche Zeit für alle Runden
     p.phases = Array.from({ length: saved.rounds * 2 - 1 }, (_, i) => i % 2 ? saved.rest : saved.knead);
     p.rounds = undefined;
@@ -1765,7 +1799,7 @@ function pizza() {
         <span class="hint" id="riseinfo"></span>
         <div id="plan" hidden><ol class="times" id="times"></ol><button type="button" class="btn wide" id="remind" hidden></button></div></fieldset>
       <fieldset><legend>Womit soll er gehen?</legend>${chips('leaven', Object.entries(LEAVEN).map(([k, v]) => [k, v.name]))}</fieldset>
-      <div id="warm">${num('temp', '<span id="tempname"></span>', 16, 32, 1)}</div>
+      <div id="warm">${num('temp', '<span id="tempname"></span>', 16, 32, 1)}<p class="hint" id="tempinfo"></p><button type="button" class="link" id="follow" hidden>Messwert übernehmen</button></div>
       ${num('weight', 'Teig pro Stück', 100, 1500, 5)}
       <h2 class="share">Prozent vom Mehl</h2>
       ${num('own', '<span id="ownname"></span>', 0, 0, 0)}<p class="hint" id="owninfo"></p><button type="button" class="link" id="advise">Empfehlung übernehmen</button>
@@ -1789,6 +1823,7 @@ function pizza() {
     if (phase(k) >= 0) p.phases[phase(k)] = Math.round(n);
     else if (k === 'own') p.own = n === advised(p).share ? null : n; else p[k] = n;
     if (['rest', 'fridge', 'out'].includes(k)) p[k] = Math.round(n / limits(k)[2]) * limits(k)[2];
+    if (k === 'temp') p.hand = true;
     if (['temp', 'biga', 'rest', 'fridge', 'out'].includes(k)) p.own = null;   // die Empfehlung gilt neu
     paint();
   };
@@ -1815,6 +1850,11 @@ function pizza() {
     $('#methodinfo').textContent = { direct: 'Alle Zutaten kommen auf einmal zusammen.', auto: 'Mehl und Wasser ruhen zuerst ohne Hefe und Salz. Der Teig wird dehnbarer und braucht oft weniger Kneten.',
       biga: 'Ein fester Vorteig reift über Nacht. Das gibt mehr Aroma und einen luftigen Rand. Nimm kräftiges Pizzamehl mit etwa 13 % Eiweiß.' }[p.method];
     $('#autobox').hidden = p.method !== 'auto'; $('#bigabox').hidden = !biga;
+    const s = sensor(), off = s?.value != null && (s.value < 15.5 || s.value >= 32.5);
+    $('#follow').hidden = s?.value == null || !p.hand;
+    $('#tempinfo').innerHTML = s ? s.value == null ? `${esc(s.name)} liefert gerade keinen Wert.`
+      : `${p.hand ? 'Selbst eingestellt. Gemessen' : 'Gemessen'}: ${celsius(s.value)} (${esc(s.name)}).${off ? ' Der Rechner kennt nur 16 bis 32 °C.' : ''}`
+      : climate?.sensors.length ? '<a href="#mehr">Unter Mehr</a> kannst du dafür einen Sensor wählen.' : '';
     $('#tempname').textContent = biga ? 'Temperatur, wo die Biga reift' : 'Temperatur in der Küche';
     $('[data-set=rise][data-v="24"]').textContent = biga ? '1 Tag' : RISE[24].name;
     $$('[data-set=leaven]').forEach(b => { b.disabled = biga && Boolean(LEAVEN[b.dataset.v].wet); });
@@ -1927,6 +1967,13 @@ function pizza() {
   $('#addround').onclick = () => { p.phases.push(15, 5); drawPhases(); paint(); };
   $('#cutround').onclick = () => { p.phases.length -= 2; drawPhases(); paint(); };
   $('#advise').onclick = () => { p.own = null; paint(); };
+  $('#follow').onclick = () => { p.hand = false; p.own = null; measured(p); paint(); };
+  const mine = $('#tempinfo');
+  loadClimate().then(() => {
+    if (!mine.isConnected || document.activeElement === $('#p-temp')) return;
+    measured(p);
+    if (!document.activeElement?.matches('.num input')) paint();   // sonst ginge verloren, was gerade getippt wird
+  });
   $('#less').onclick = () => { p.count = Math.max(1, p.count - 1); paint(); };
   $('#more').onclick = () => { p.count = Math.min(60, p.count + 1); paint(); };
   $('#cancel').onclick = () => goBack('pizzen');
@@ -2129,5 +2176,6 @@ refresh().then(() => {
   api.canCook().then(ok => { noService = !ok; }).catch(() => {});
   checkDraw();
   api.phones?.().then(p => { phones = p; }).catch(() => {});
+  loadClimate();
 });
 if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

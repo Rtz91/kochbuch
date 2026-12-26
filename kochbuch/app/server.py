@@ -22,11 +22,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import importer
+import climate
 import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.25.3"
+VERSION = "0.26.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -782,6 +783,10 @@ class Handler(BaseHTTPRequestHandler):
                 waiting = setting(con, "timers") or []
             return self.reply(200, [{**{k: t.get(k) for k in ("id", "label", "title", "phone")},
                                      "left": round((t["end"] - now()) / 1000)} for t in waiting])
+        if path == "api/climate":
+            with session() as con:
+                chosen = setting(con, "climate")
+            return self.reply(200, {"chosen": chosen or "", "sensors": climate.sensors()})
         if path == "api/phones":
             return self.reply(200, phone.phones())
         if path == "api/backup":
@@ -884,6 +889,14 @@ class Handler(BaseHTTPRequestHandler):
             case ("DELETE", "api", "timers", tid):
                 self.json()
                 stop_timer(tid)
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "climate"):
+                raw = self.json()
+                wanted = text(raw.get("id") if isinstance(raw, dict) else "", 300)
+                if wanted and wanted not in [s["id"] for s in climate.sensors()]:
+                    raise ApiError(400, "Diesen Sensor gibt es in Home Assistant nicht.")
+                with session() as con:
+                    set_setting(con, "climate", wanted or None)
                 self.reply(200, {"ok": True})
             case ("POST", "api", "phones", "test"):
                 raw = self.json()
