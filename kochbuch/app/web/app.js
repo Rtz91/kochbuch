@@ -372,10 +372,11 @@ function home() {
     </div></header>
     <main>
       <div class="wrap"><nav class="chips" style="padding-inline:var(--gut)" aria-label="Filter">${filters.map(f => `<button class="chip" data-filter="${esc(f)}" aria-pressed="${f === view.filter}">${esc(f)}</button>`).join('')}</nav></div>
-      <div class="list"><div class="wrap" id="results"></div></div>
+      <div class="list"><div class="wrap">${cookingRows()}<div id="results"></div></div></div>
     </main>
     <a class="btn main fab" href="#plus">${icon('plus')}Rezept</a>`);
   results();
+  wireCooking();
   $('#q').oninput = e => { view.query = e.target.value; results(); };
   $('#dice').onclick = () => {
     const pool = matches();
@@ -480,7 +481,7 @@ function detail(r) {
             <button class="btn" id="rate">${icon('star')}Bewerten</button></div>
           <div class="acts"><button class="btn" id="toplan">${icon('week')}Einplanen</button>${!r.image && canDraw ? `<button class="btn" id="draw" ${drawing.has(r.id) ? 'disabled' : ''}>${icon('camera')}${drawing.has(r.id) ? 'Bild entsteht …' : 'Bild erzeugen'}</button>` : ''}<a class="btn" href="#edit-${r.id}">${icon('pen')}Bearbeiten</a><button class="btn bad" id="del">Löschen</button></div></section>
       </div></div></div>
-    ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">Kochen starten</a>` : ''}</article>`);
+    ${steps.length ? `<a class="btn main fab" href="#koch-${r.id}">${cookingStep(r) ? `Weiter bei Schritt ${cookingStep(r).step}` : 'Kochen starten'}</a>` : ''}</article>`);
 
   const paint = () => {
     if (!$('#ing')) return;
@@ -1185,7 +1186,7 @@ function lockScreen() {
   mount(`<main class="lock"><form id="unlock">${icon('lock')}<h1>Kochbuch</h1><label class="f" for="f-pin"><span>Familien-PIN</span><input id="f-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="8" required></label><p id="wrong" role="alert"></p><button class="btn main wide">Öffnen</button><p class="hint">PIN vergessen? In Home Assistant kannst du sie über die Seitenleiste unter „Mehr“ neu festlegen.</p></form></main>`);
   $('#unlock').onsubmit = async e => {
     e.preventDefault();
-    try { await api.unlock($('#f-pin').value); locked = false; await refresh(); render(); } catch (err) { $('#wrong').textContent = err.message; $('#f-pin').select(); }
+    try { await api.unlock($('#f-pin').value); locked = false; await refresh(); reopenCooking(); render(); } catch (err) { $('#wrong').textContent = err.message; $('#f-pin').select(); }
   };
 }
 
@@ -1205,6 +1206,47 @@ async function stayAwake(on) {
   } catch { /* nur über HTTPS erlaubt */ }
 }
 
+/* Angefangenes Kochen. Je Rezept merkt sich das Gerät Schritt und Portionen, vier Tage lang, denn ein Teig geht
+   gern über Nacht. open heißt: Die Kochansicht stand noch offen, als die App verschwand. */
+const COOKING = 'kochbuch-kochen';
+const cooking = () => Object.fromEntries(Object.entries(store.get(COOKING) || {}).filter(([, c]) => c.at > Date.now() - 4 * 86400_000));
+const keepCooking = all => store.set(COOKING, Object.keys(all).length ? all : null);
+function setCooking(id, entry) {
+  const all = cooking();
+  if (entry) all[id] = entry; else delete all[id];
+  keepCooking(all);
+}
+for (const [id, c] of Object.entries(cooking())) if (c.servings) servings.set(id, c.servings);
+// Beim Verlassen der Kochansicht. Wer nur kurz hineingeschaut hat, findet danach keinen Hinweis.
+function closeCooking() {
+  const all = cooking();
+  if (Object.values(all).some(c => c.open || !c.n)) keepCooking(Object.fromEntries(Object.entries(all).filter(([, c]) => c.n).map(([id, c]) => [id, { ...c, open: false }])));
+}
+// Nach einem Neustart der App geht es dort weiter, wo die Kochansicht offen war.
+function reopenCooking() {
+  if (location.hash.length > 1) return;
+  const [id] = Object.entries(cooking()).filter(([id, c]) => c.open && c.n && c.at > Date.now() - 12 * 3600_000 && find(id)).sort((a, b) => b[1].at - a[1].at)[0] || [];
+  if (id) history.replaceState({ d: 0 }, '', `#koch-${id}`);
+}
+function cookingStep(r) {
+  const c = cooking()[r.id], count = stepsOf(r).length;
+  if (!c?.n || !count) return null;
+  return { step: Math.min(count, c.n + (parseIngredients(r.ingredients).length ? 0 : 1)), count };
+}
+function cookingRows() {
+  return Object.entries(cooking()).sort((a, b) => b[1].at - a[1].at).map(([id]) => {
+    const r = find(id), s = r && cookingStep(r);
+    return s ? `<div class="resume"><a href="#koch-${id}"><span><b>${esc(r.title)}</b><small>Weiter bei Schritt ${s.step} von ${s.count}</small></span></a><button class="round" data-stopcook="${id}" aria-label="${esc(r.title)} nicht weiterkochen">${icon('x')}</button></div>` : '';
+  }).join('');
+}
+function wireCooking() {
+  $$('[data-stopcook]').forEach(b => b.onclick = () => {
+    const id = b.dataset.stopcook, old = cooking()[id];
+    setCooking(id, null); b.closest('.resume').remove();
+    toast('Kochen beendet', 'Rückgängig', () => { setCooking(id, old); repaint(); });
+  });
+}
+
 function cook(r) {
   const items = parseIngredients(r.ingredients), factor = factorOf(r), steps = stepsOf(r);
   const pages = steps.length + (items.length ? 1 : 0), off = items.length ? 1 : 0;
@@ -1220,20 +1262,20 @@ function cook(r) {
     </div>
     <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
   const box = $('.slides'), bars = $$('.prog i');
-  let at = Math.min(cook.at?.id === r.id ? cook.at.n : 0, pages - 1);
+  let at = Math.min(cooking()[r.id]?.n ?? 0, pages - 1);
   const paint = () => {
     bars.forEach((b, i) => b.classList.toggle('on', i <= at));
     $('#prev').disabled = at === 0;
     $('#next').textContent = at === pages - 1 ? 'Fertig' : at === 0 && off ? 'Los geht’s' : 'Weiter';
-    cook.at = { id: r.id, n: at };
+    setCooking(r.id, { n: at, at: Date.now(), servings: servings.get(r.id), open: true });
   };
   const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
   let settle;
-  box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
+  box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { if (!box.isConnected) return; const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
   const leave = () => goBack(`r-${r.id}`);
   $('#quit').onclick = leave;
   $('#prev').onclick = () => to(at - 1);
-  $('#next').onclick = () => { if (at === pages - 1) { cook.at = null; leave(); toast('Guten Appetit!', 'Bewerten', () => rate(find(r.id) || r)); } else to(at + 1); };
+  $('#next').onclick = () => { if (at === pages - 1) { setCooking(r.id, null); leave(); toast('Guten Appetit!', 'Bewerten', () => rate(find(r.id) || r)); } else to(at + 1); };
   box.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); to(at + d); } };
   to(at, false);
   box.focus({ preventScroll: true });
@@ -1758,7 +1800,7 @@ function pizzaPage() {
   const isDough = r => r.categories.includes('Grundrezept') || /teig/.test(plain(r.title));
   const group = (name, list, line) => list.length ? `<h2 class="share">${name}</h2><div class="grid even">${cards(list, line)}</div>` : '';
   const what = [`${p.count} × ${p.weight} g`, `${percent(p.water)} Hydration`, METHOD[p.method]].join(', ');
-  mount(`<header class="top slim"><div><div class="bar"><h1>Pizza</h1></div></div></header><main class="page">
+  mount(`<header class="top slim"><div><div class="bar"><h1>Pizza</h1></div></div></header><main class="page">${cookingRows()}
     <section class="tip plainbox"><h2>${known ? 'Dein Teig' : 'Pizzateig'}</h2><p>${esc(what)}</p>
       <dl class="facts">${[['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])].map(([n, v, u]) => `<div><dt>${n}</dt><dd>${grams(v)} ${u}</dd></div>`).join('')}</dl>
       <a class="btn main wide" href="#pizza">${icon('pizza')}Teig berechnen</a></section>
@@ -1766,6 +1808,7 @@ function pizzaPage() {
     ${group('Pizzarezepte', about.filter(r => !isDough(r)))}${group('Teige', about.filter(isDough), doughLine)}
     ${about.length ? '' : '<h2 class="share">Pizzarezepte</h2>'}<p class="hint" id="pizzahint">Hier erscheint jedes Rezept mit „Pizza“ im Namen, in den Kategorien oder den Stichworten.</p>
     <a class="btn wide" href="#plus">${icon('plus')}Rezept hinzufügen</a></main>`);
+  wireCooking();
   if (planned) $('#stopplan').onclick = async () => {
     if (!await ask('Ablauf beenden?', 'Der Ablauf verschwindet, und dein Handy erinnert dich nicht mehr an die übrigen Schritte. Die Teigmengen bleiben.', 'Beenden')) return;
     $('#stopplan').disabled = true;
@@ -2131,7 +2174,7 @@ function render() {
   const [, planned] = hash.match(/^(?:woche|kauf)-(\d{4}-\d\d-\d\d)$/) || [];
   const [, kind, id] = hash.match(/^(r|koch|edit|kauf)-(\w+)$/) || [];
   if (last === '') view.scroll = render.y || 0;
-  if (kind !== 'koch') stayAwake(false);
+  if (kind !== 'koch') { stayAwake(false); closeCooking(); }
   const r = id && find(id);
   if (id && !r) { if (!loadError) toast('Dieses Rezept gibt es nicht mehr.'); last = ''; history.replaceState({ d: depth }, '', '#'); render(); return; }
   document.title = r ? `${r.title} – Kochbuch` : 'Kochbuch';
@@ -2175,7 +2218,7 @@ document.addEventListener('visibilitychange', async () => {
   if (hash === location.hash && !$('#ask').open && document.activeElement?.id !== 'q' && before !== state()) render();
 });
 refresh().then(() => {
-  render(); tick();
+  reopenCooking(); render(); tick();
   if (locked) return;
   // Im Voraus holen, damit Einkauf, Mehr und KI-Koch beim ersten Öffnen nicht leer erscheinen.
   fetchShopping().catch(() => {});
