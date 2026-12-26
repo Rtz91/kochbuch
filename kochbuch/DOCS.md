@@ -61,6 +61,12 @@ Das Pizzastück oben auf der Startseite öffnet den Rechner. Er bestimmt Mehl, W
 
 Mit **Nach Uhrzeit** gibst du an, wann du den Teig ansetzt und wann er fertig sein soll. Der Rechner entscheidet dann, ob der Teig in der Küche oder im Kühlschrank geht, passt die Hefe an und zeigt einen Zeitplan. **Aufs Handy erinnern** meldet jeden Schritt über die App von Home Assistant, das Handy wählst du unter **Mehr > Timer**. Möglich sind rund 2 Stunden bis 4 Tage. Zwischen den festen Gehzeiten sind die Hefemengen gerechnete Richtwerte.
 
+Bei der Teigführung hast du drei Möglichkeiten:
+
+- **Direkt:** Alle Zutaten kommen auf einmal zusammen.
+- **Autolyse:** Mehl und Wasser ruhen zuerst 10 bis 60 Minuten ohne Hefe und Salz, voreingestellt sind 20.
+- **Biga:** Ein fester Vorteig mit 45 % Wasser und der ganzen Hefe reift 12 bis 24 Stunden. Du stellst ein, wie viel vom Mehl hineinkommt, voreingestellt ist die Hälfte. Der Rechner zeigt die Mengen für Biga und Hauptteig getrennt. Biga gibt es mit Hefe, nicht mit Sauerteig, und nicht für kurze Gehzeiten.
+
 Du wählst zwischen Pizzaofen und Backofen, danach richten sich Temperatur und Backzeit im Rezept. Unter **Erweitert** stellst du jede Knetrunde und jede Pause einzeln ein, zum Beispiel 5 Minuten kneten, 15 Minuten Pause, 8 Minuten kneten.
 
 ## Einkaufsliste
