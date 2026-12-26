@@ -1721,10 +1721,20 @@ function pizzaPage() {
     <section class="tip plainbox"><h2>${known ? 'Dein Teig' : 'Pizzateig'}</h2><p>${esc(what)}</p>
       <dl class="facts">${[['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])].map(([n, v, u]) => `<div><dt>${n}</dt><dd>${grams(v)} ${u}</dd></div>`).join('')}</dl>
       <a class="btn main wide" href="#pizza">${icon('pizza')}Teig berechnen</a></section>
-    ${planned ? `<details class="extra" id="ablauf"><summary><span><b>${esc(soon[1])}</b><small>Nächster Schritt: ${clock(soon[0])}</small></span></summary><ol class="times">${planned.map(([t, step]) => `<li class="${t < Date.now() ? 'past' : ''}"><time>${clock(t)}</time><span>${esc(step)}</span></li>`).join('')}</ol></details>` : ''}
+    ${planned ? `<details class="extra" id="ablauf"><summary><span><b>${esc(soon[1])}</b><small>Nächster Schritt: ${clock(soon[0])}</small></span></summary><ol class="times">${planned.map(([t, step]) => `<li class="${t < Date.now() ? 'past' : ''}"><time>${clock(t)}</time><span>${esc(step)}</span></li>`).join('')}</ol><button type="button" class="btn wide" id="stopplan">Ablauf beenden</button></details>` : ''}
     ${group('Pizzarezepte', about.filter(r => !isDough(r)))}${group('Teige', about.filter(isDough), doughLine)}
     ${about.length ? '' : '<h2 class="share">Pizzarezepte</h2>'}<p class="hint" id="pizzahint">Hier erscheint jedes Rezept mit „Pizza“ im Namen, in den Kategorien oder den Stichworten.</p>
     <a class="btn wide" href="#plus">${icon('plus')}Rezept hinzufügen</a></main>`);
+  if (planned) $('#stopplan').onclick = async () => {
+    if (!await ask('Ablauf beenden?', 'Der Ablauf verschwindet, und dein Handy erinnert dich nicht mehr an die übrigen Schritte. Die Teigmengen bleiben.', 'Beenden')) return;
+    $('#stopplan').disabled = true;
+    try {
+      for (const id of live.ids) await api.timerStop(id);
+      store.set('kochbuch-pizza-erinnerung', null);
+      toast('Ablauf beendet');
+      if (location.hash === '#pizzen') repaint();
+    } catch (err) { toast(err.message); if ($('#stopplan')) $('#stopplan').disabled = false; }
+  };
 }
 
 function pizza() {
