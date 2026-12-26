@@ -205,9 +205,12 @@ const factorOf = r => (servings.get(r.id) || r.servings) / r.servings;
 
 const plain = s => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const FILLER = /^(frisch|gross|klein|reif|weich|fein|gehackt|gerieben|gemahlen|gemischt|sauerlich|trocken|und|oder|zum|fur|nach|etwas|bio|tiefgekuhlt)/;
+const LATER = /^wasser \(zum anrühren\)/i;
 function neededFor(step, items) {
   const wordsIn = plain(step).split(/[^a-z0-9]+/);
-  return items.filter(it => it.name && plain(it.name).split(/[,(]/)[0].split(/[^a-z0-9]+/).some(w => {
+  // Bei der Autolyse gibt es zweimal Wasser. Jeder Schritt zeigt nur das, was er braucht.
+  const later = /anrühren/i.test(step), split = items.some(it => LATER.test(it.name));
+  return items.filter(it => it.name && !(split && /^wasser/i.test(it.name) && LATER.test(it.name) !== later) && plain(it.name).split(/[,(]/)[0].split(/[^a-z0-9]+/).some(w => {
     if (FILLER.test(w)) return false;
     if (/^ei(er)?$/.test(w)) return wordsIn.some(x => /^ei(er|ern)?$/.test(x));
     const stem = w.replace(/(en|n|e)$/, '');
@@ -1668,19 +1671,21 @@ function kneading(p, extra) {
 
 function pizzaRecipe(p) {
   const d = doughFor(p), rise = riseOf(p), leaven = LEAVEN[p.leaven], sour = Boolean(leaven.wet);
+  const later = p.method === 'auto' ? Math.round(d.water / 10) : 0;   // Wasser, das vor der Autolyse beiseitesteht
   const shape = `Den Teig in ${p.count} ${p.count === 1 ? 'Kugel' : 'Kugeln'} zu je ${p.weight} g teilen und straff rund formen.`;
   return {
     ...EMPTY, title: 'Neapolitanischer Pizzateig' + (sour ? ' mit Sauerteig' : isBiga(p) ? ' mit Biga' : ''), categories: ['Grundrezept'], tags: ['Pizza'],
     servings: p.count, unit: 'Pizzen', prep: (isBiga(p) ? 25 : 15) + p.phases.reduce((a, b) => a + b) - pauses(p), cook: 2 * p.count, difficulty: 'einfach',
-    ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)`, `${grams(d.water)} ml Wasser`, `${grams(d.salt)} g Salz`,
+    ingredients: [`${grams(d.flour)} g Pizzamehl (Tipo 00)`, `${grams(d.water - later)} ml Wasser`, later ? `${later} ml Wasser (zum Anrühren)` : '', `${grams(d.salt)} g Salz`,
       `${grams(d.lift)} g ${leaven.item}`, d.oil ? `${grams(d.oil)} g Olivenöl` : ''].filter(Boolean).join('\n'),
     steps: [...(sour ? ['Den Sauerteig auffrischen und warten, bis er sich verdoppelt hat. Das dauert bei Raumtemperatur meist 4 bis 6 Stunden.'] : []),
       ...(isBiga(p) ? [`Für die Biga ${grams(d.lift)} g ${leaven.part} in ${grams(d.firstWater)} ml Wasser auflösen und mit ${grams(d.first)} g Mehl nur kurz vermischen, bis grobe Streusel entstehen. Nicht kneten.`,
         `Abgedeckt ${lasting(rise.biga)} bei etwa ${p.temp} °C reifen lassen. Die Biga ist fertig, wenn sie deutlich aufgegangen ist und angenehm säuerlich riecht.`,
         `Die Biga in kleine Stücke zupfen. ${p.biga < 100 ? 'Das übrige Mehl zugeben und die' : 'Die'} übrigen ${grams(d.water - d.firstWater)} ml Wasser nach und nach untermischen.`]
-      : p.method === 'auto' ? ['Das Mehl mit dem Wasser grob vermischen, bis kein trockenes Mehl mehr zu sehen ist. Etwa ein Zehntel vom Wasser aufheben.',
+      : p.method === 'auto' ? ['Das Wasser zum Anrühren abmessen und beiseitestellen. Es kommt erst nach der Ruhezeit in den Teig.',
+        'Das Mehl mit dem übrigen Wasser grob vermischen, bis kein trockenes Mehl mehr zu sehen ist.',
         `Abgedeckt ${span(p.auto)} ruhen lassen. Bei dieser Autolyse quillt das Mehl, und der Teig lässt sich danach leichter kneten.`,
-        `${sour ? 'Den Sauerteig' : 'Die Hefe'} im aufgehobenen Wasser ${sour ? 'verrühren' : 'auflösen'} und in den Teig einarbeiten.`]
+        `${sour ? 'Den Sauerteig' : 'Die Hefe'} mit dem beiseitegestellten Wasser anrühren und in den Teig einarbeiten.`]
       : sour ? ['Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.'] : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
       ...kneading(p, d.oil ? ' und Olivenöl' : ''),
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']

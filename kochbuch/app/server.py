@@ -27,7 +27,7 @@ import phone
 import shopping
 from errors import ApiError
 
-VERSION = "0.26.0"
+VERSION = "0.26.1"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -113,8 +113,34 @@ def setup():
         if version < 5:
             # basis merkt sich, für welche Zutaten die Schätzung gilt. Ändern sie sich, zählt sie nicht mehr.
             con.execute("CREATE TABLE nutrition (recipe TEXT PRIMARY KEY, basis TEXT NOT NULL, data TEXT NOT NULL)")
-            con.execute("PRAGMA user_version = 5")
+        if version < 6:
+            for row in con.execute("SELECT id, data FROM recipes").fetchall():
+                old = json.loads(row["data"])
+                new = water_first(old)
+                if new:
+                    con.execute("UPDATE recipes SET data = ?, rev = rev + 1 WHERE id = ?", (json.dumps(new, ensure_ascii=False), row["id"]))
+                    con.execute("UPDATE nutrition SET basis = ? WHERE recipe = ? AND basis = ?", (basis(new), row["id"], basis(old)))
+            con.execute("PRAGMA user_version = 6")
     tidy()
+
+
+def water_first(recipe):
+    """Pizzateig mit Autolyse aus 0.21.0 bis 0.26.0: Dort stand erst nach dem Mischen, dass Wasser übrig bleiben soll."""
+    steps, items = recipe.get("steps", ""), recipe.get("ingredients", "")
+    mix = "Das Mehl mit dem Wasser grob vermischen, bis kein trockenes Mehl mehr zu sehen ist. Etwa ein Zehntel vom Wasser aufheben."
+    water = re.search(r"^(\d+) ml Wasser$", items, re.M)
+    if mix not in steps or not water:
+        return None
+    total = int(water[1])
+    later = (total + 5) // 10
+    steps = steps.replace(
+        mix,
+        "Das Wasser zum Anrühren abmessen und beiseitestellen. Es kommt erst nach der Ruhezeit in den Teig.\n"
+        "Das Mehl mit dem übrigen Wasser grob vermischen, bis kein trockenes Mehl mehr zu sehen ist.",
+    )
+    steps = re.sub(r"im aufgehobenen Wasser (auflösen|verrühren)", "mit dem beiseitegestellten Wasser anrühren", steps)
+    items = f"{items[:water.start()]}{total - later} ml Wasser\n{later} ml Wasser (zum Anrühren){items[water.end():]}"
+    return {**recipe, "steps": steps, "ingredients": items}
 
 
 def tidy():
