@@ -9,6 +9,6 @@ LABEL \
   io.hass.type="app" \
   io.hass.name="Kochbuch" \
   io.hass.arch="aarch64|amd64" \
-  io.hass.version="0.25.1"
+  io.hass.version="0.25.2"
 
 CMD ["python3", "/app/server.py"]

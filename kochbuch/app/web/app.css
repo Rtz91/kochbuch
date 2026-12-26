@@ -311,3 +311,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .grid.even .card:first-child{grid-column:auto}.grid.even .card:first-child .pic{aspect-ratio:1;height:auto}.grid.even .card:first-child h2{font-size:19px}
 .page .share{margin:32px 0 14px}.page .facts{margin:14px 0 18px}#pizzahint{margin:24px 0 12px}
 #hourbox{margin-top:18px}#sum{margin:14px 0 4px;font-size:16px}#sum b{font:750 22px/1.3 var(--head)}
+.tabbed:not(:has(.fab)):not(:has(.timer)) #toast{bottom:calc(var(--tabs,86px) + 12px)}
