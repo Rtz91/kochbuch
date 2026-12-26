@@ -313,6 +313,8 @@ bar.setAttribute('aria-label', 'Bereiche');
 bar.innerHTML = TABS.map(([h, i, n]) => `<a href="#${h}">${icon(i)}<span>${n}</span></a>`).join('');
 bar.hidden = true;
 app.after(bar);
+// Die Timerzeile liegt direkt auf der Leiste und braucht deren echte Höhe.
+new ResizeObserver(() => { const { height } = bar.getBoundingClientRect(); if (height) document.documentElement.style.setProperty('--tabs', `${height}px`); }).observe(bar);
 function markTab(hash, shown) {
   bar.hidden = !shown;
   $$('a', bar).forEach((a, i) => { if (TABS[i][0] === hash.split('-')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
@@ -1253,20 +1255,25 @@ function beep() {
     o.start(audio.currentTime + t); o.stop(audio.currentTime + t + .22);
   }
 }
+const nameOf = t => [t.label, t.dish].filter(Boolean).join(', ');
 function tick() {
   timers = timers.filter(t => t.end > Date.now() - 3600_000);
   store.set('kochbuch-timer', timers.length ? timers : null);
   const box = $('#timers');
   const shown = $$('.timer', box).map(n => Number(n.dataset.id));
   if (shown.join() !== timers.map(t => t.id).join()) {
-    box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}"><b></b><a href="#timer" aria-label="${esc(t.label)}, alle Timer ansehen">${esc(t.label)}</a><button>Beenden</button></div>`).join('');
+    box.innerHTML = timers.map(t => `<div class="timer" data-id="${t.id}">${icon('clock')}<b></b><a href="#timer" aria-label="${esc(nameOf(t))}, alle Timer ansehen">${esc(nameOf(t))}</a><i class="plus"></i><button>Beenden</button></div>`).join('');
     $$('.timer', box).forEach((n, i) => { const { id } = timers[i]; $('button', n).onclick = () => endTimer(id); });
   }
   let ringing = false;
+  // Außerhalb vom Kochen zeigt die Leiste nur den nächsten Timer und wie viele noch laufen.
+  const going = timers.filter(t => t.end > Date.now()), next = going.reduce((a, t) => (!a || t.end < a.end ? t : a), null);
   timers.forEach((t, i) => {
     const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000)), node = box.children[i];
     $('b', node).textContent = left ? countdown(left) : 'Fertig';
     node.classList.toggle('done', !left);
+    node.classList.toggle('next', t === next);
+    $('.plus', node).textContent = t === next && going.length > 1 ? `+${going.length - 1}` : '';
     if (!left && Date.now() - t.end < 60_000) ringing = true;
   });
   if (ringing && Date.now() - (tick.last || 0) > 1900) { tick.last = Date.now(); beep(); }
@@ -1703,8 +1710,8 @@ function doughLine(r) {
 
 /* Die Pizza-Seite: Teig, laufender Zeitplan und alle Rezepte rund um Pizza. */
 function pizzaPage() {
-  const p = savedDough(), d = doughFor(p), rise = riseOf(p), known = Boolean(store.get('kochbuch-pizza'));
-  const planned = p.rise === 'plan' && !rise.problem && rise.steps.at(-1)[0] > Date.now() ? rise.steps : null;
+  const p = savedDough(), d = doughFor(p), known = Boolean(store.get('kochbuch-pizza'));
+  const live = store.get('kochbuch-pizza-erinnerung'), planned = live?.last > Date.now() ? JSON.parse(live.key) : null;   // nur ein Teig, der wirklich läuft
   const about = recipes.filter(r => plain([r.title, ...r.categories, ...r.tags].join(' ')).includes('pizza'));
   const isDough = r => r.categories.includes('Grundrezept') || /teig/.test(plain(r.title));
   const group = (name, list, line) => list.length ? `<h2 class="share">${name}</h2><div class="grid even">${cards(list, line)}</div>` : '';
