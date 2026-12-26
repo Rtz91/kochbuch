@@ -320,6 +320,8 @@ bar.hidden = true;
 app.after(bar);
 // Die Timerzeile liegt direkt auf der Leiste und braucht deren echte Höhe.
 new ResizeObserver(() => { const { height } = bar.getBoundingClientRect(); if (height) document.documentElement.style.setProperty('--tabs', `${height}px`); }).observe(bar);
+// Auch die Timerleiste misst sich selbst: Mit fertigen Timern hat sie mehrere Zeilen, und Knöpfe müssen darüber bleiben.
+new ResizeObserver(([{ target }]) => document.documentElement.style.setProperty('--timers', `${target.getBoundingClientRect().height}px`)).observe($('#timers'));
 function markTab(hash, shown) {
   bar.hidden = !shown;
   $$('a', bar).forEach((a, i) => { if (TABS[i][0] === hash.split('-')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
