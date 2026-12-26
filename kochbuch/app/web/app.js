@@ -1489,13 +1489,10 @@ function proposal(r, alert, frame) {
 const NEAPEL = { weight: 250, water: 63, salt: 2.8, oil: 0 };
 // Frischhefe-Richtwerte für eine Küche mit 20 bis 22 °C oder einen Kühlschrank mit 4 bis 6 °C.
 const RISE = {
-  2: { name: '2 Std.', yeast: 3, second: '30 Minuten' },
-  4: { name: '4 Std.', yeast: 1.1, first: '2 Stunden', second: '2 Stunden' },
-  8: { name: '8 Std.', yeast: .45, first: '5 Stunden', second: '3 Stunden' },
   24: { name: '1 Tag kühl', yeast: .25, cold: '24 Stunden' },
   48: { name: '2 Tage kühl', yeast: .15, cold: '48 Stunden' },
-  72: { name: '3 Tage kühl', yeast: .1, cold: '72 Stunden' },
 };
+const COLD = [[24, .25], [48, .15], [72, .1]], ROOM = [[2, 3], [4, 1.1], [8, .45], [24, .07], [48, .033]];   // [Stunden, Prozent]
 // wet: Wasser je Teil Mehl im Sauerteig. Mehl und Wasser daraus zählen zum Teig dazu.
 const LEAVEN = {
   fresh: { name: 'Frische Hefe', part: 'Frischhefe', item: 'frische Hefe' },
@@ -1503,7 +1500,8 @@ const LEAVEN = {
   sour: { name: 'Sauerteig, weich', part: 'Sauerteig', item: 'aktiver Weizensauerteig (Mehl und Wasser 1:1)', wet: 1 },
   madre: { name: 'Lievito Madre, fest', part: 'Lievito Madre', item: 'aktive Lievito Madre (2 Teile Mehl, 1 Teil Wasser)', wet: .5 },
 };
-const SOUR = { 8: 20, 24: 20, 48: 20, 72: 15 };   // Prozent der gesamten Mehlmenge
+const SOUR = 20;   // Prozent der gesamten Mehlmenge, bei mehr als 8 Stunden in der Küche weniger
+const SOUR_HOURS = [8, 16];
 
 // Wie viel Hefe es bei anderer Küchentemperatur braucht, als Zweierpotenz gegenüber 22 °C:
 // bei 17 °C doppelt so viel, bei 25 °C die Hälfte, bei 30 °C ein Sechstel.
@@ -1534,7 +1532,6 @@ const between = (points, x) => {
   const [[a, y], [b, z]] = [points[i - 1], points[i]];
   return y * (x / a) ** (Math.log(z / y) / Math.log(b / a));
 };
-const points = kind => Object.entries(RISE).filter(([, r]) => Boolean(r.cold) === kind).map(([h, r]) => [Number(h), r.yeast]);
 const localTime = t => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
 const lasting = h => h >= 2 ? `${Math.round(h)} Stunden` : `${Math.round(h * 12) * 5} Minuten`;
 const asleep = t => { const h = new Date(t).getHours(); return h >= 23 || h < 6; };
@@ -1579,9 +1576,16 @@ function scheduled(p) {
   const steps = [...(soak ? [[start, 'Mehl und Wasser für die Autolyse mischen'], [start + soak + 300_000, `${sour ? 'Sauerteig' : 'Hefe'} und Salz zugeben und kneten`]] : [[start, 'Teig mischen und kneten']]), [shape, cold ? `${round} und in den Kühlschrank stellen` : round],
     ...lastSteps(end, cold)].sort((a, b) => a[0] - b[0]);
   return { problem, steps, night: steps.some(([t]) => asleep(t)), cold: cold ? lasting(fridge) : '', first: lasting((shape - kneaded) / HOUR), second: lasting((end - shape) / HOUR),
-    long: lasting(h), yeast: between(points(cold), cold ? fridge : h), sour: Math.round(cold ? (fridge > 60 ? 15 : 20) : 20 * (8 / h) ** .8) };
+    long: lasting(h), yeast: between(cold ? COLD : ROOM, cold ? fridge : h), sour: Math.round(cold ? (fridge > 60 ? 15 : SOUR) : SOUR * (8 / h) ** .8) };
 }
-const riseOf = p => p.rise === 'plan' ? scheduled(p) : isBiga(p) ? BIGA_RISE[p.rise] : { ...RISE[p.rise], sour: SOUR[p.rise], long: `${p.rise} Stunden` };
+// Frei gewählte Stunden in der Küche: erst am Stück, dann als Kugeln. Kurze Zeiten zählen die Knetpausen mit.
+const inHours = h => h === 1 ? '1 Stunde' : `${h} Stunden`;
+function inKitchen(p) {
+  const h = p.hours, balls = h <= 2 ? h / 4 : Math.max(1, Math.min(6, Math.round(h * .4)));
+  return { none: !h, yeast: between(ROOM, h), sour: Math.round(SOUR * (8 / h) ** .8), long: inHours(h),
+    first: h <= 2 ? span(Math.max(15 * h, 45 * h - pauses(p))) : inHours(h - balls), second: h <= 2 ? span(15 * h) : inHours(balls) };
+}
+const riseOf = p => p.rise === 'plan' ? scheduled(p) : isBiga(p) ? BIGA_RISE[p.rise] : p.rise === 'hours' ? inKitchen(p) : { ...RISE[p.rise], sour: SOUR, long: `${p.rise} Stunden` };
 function clock(t, full) {
   const d = new Date(t), time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), days = Math.round((new Date(t).setHours(12, 0, 0, 0) - new Date().setHours(12, 0, 0, 0)) / 86400_000);
   const day = d.toLocaleDateString('de-DE', full ? { weekday: 'short', day: 'numeric', month: 'numeric' } : { weekday: 'long' });
@@ -1639,7 +1643,7 @@ function pizzaRecipe(p) {
       : sour ? ['Den Sauerteig im Wasser verrühren und mit dem Mehl grob vermischen.'] : ['Die Hefe im Wasser auflösen und mit dem Mehl grob verrühren.']),
       ...kneading(p, d.oil ? ' und Olivenöl' : ''),
       ...(rise.cold ? [sour ? 'Abgedeckt 4 Stunden bei Raumtemperatur gehen lassen, bis der Teig deutlich gewachsen ist. In der ersten Stunde zweimal dehnen und falten.' : 'Abgedeckt 1 Stunde bei Raumtemperatur ruhen lassen.', shape, `Abgedeckt ${rise.cold} in den Kühlschrank stellen.`, 'Vor dem Backen 3 Stunden bei Raumtemperatur warm werden lassen.']
-        : [`Abgedeckt ${p.rise === 2 ? `${Math.max(30, 90 - pauses(p))} Minuten` : rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
+        : rise.none ? [shape] : [`Abgedeckt ${rise.first} bei Raumtemperatur gehen lassen.`, shape, `Abgedeckt weitere ${rise.second} gehen lassen.`]),
       ...BAKE].join('\n'),
     notes: `Berechnet mit ${p.water} % Wasser, ${showNumber(p.salt, 'g')} % Salz, ${percent(p.own ?? advised(p).share)} ${leaven.part} und einer Gehzeit von ${rise.cold || rise.long}${rise.cold ? ' im Kühlschrank' : ''}. ${isBiga(p) ? `In der Biga stecken ${p.biga} % vom Mehl. Die Mengen in den Schritten gelten für ${p.count} ${p.count === 1 ? 'Pizza' : 'Pizzen'}. ` : ''}${sour ? 'Jeder Sauerteig ist anders stark. Richte dich nach dem Teig, nicht nach der Uhr.' : `Die Hefemenge ist ein Richtwert${rise.cold && !isBiga(p) ? '' : ` für ${p.temp} °C${isBiga(p) ? '' : ' in der Küche'}`}.`}${rise.steps ? `\n\nZeitplan:\n${rise.steps.map(([t, what]) => `${clock(t, true)}: ${what}`).join('\n')}` : ''}`,
   };
@@ -1653,9 +1657,11 @@ const release = () => { clearTimeout(holding); holding = null; };
 
 // Zuletzt eingestellter Teig, auch aus älteren Ständen.
 function savedDough() {
-  const base = { count: 4, rise: 24, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, phases: [5, 15, 8], ...NEAPEL };
+  const base = { count: 4, rise: 24, hours: 8, leaven: 'fresh', temp: 21, own: null, method: 'direct', auto: 20, biga: 50, phases: [5, 15, 8], ...NEAPEL };
   const saved = store.get('kochbuch-pizza');
-  const p = saved && (RISE[saved.rise] || saved.rise === 'plan') ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
+  if ([2, 4, 8].includes(saved?.rise)) Object.assign(saved, { hours: saved.rise, rise: 'hours' });   // bis 0.23.0 feste Stunden
+  if (saved?.rise === 72) Object.assign(saved, { rise: 48, own: null });
+  const p = saved && (RISE[saved.rise] || ['plan', 'hours'].includes(saved.rise)) ? { ...base, ...saved, leaven: LEAVEN[saved.leaven] ? saved.leaven : saved.dry ? 'dry' : 'fresh' } : base;
   if (p.style && p.style !== 'neapel') Object.assign(p, NEAPEL, { own: null });   // bis 0.22.0 gab es andere Pizzaarten
   p.style = undefined;
   if (saved?.rounds) {   // Stand 0.11.0: gleiche Zeit für alle Runden
@@ -1716,12 +1722,13 @@ function pizza() {
     <header class="ehead"><div><button class="round" id="cancel" aria-label="Schließen">${icon('x')}</button><h1>Pizzateig-Rechner</h1></div></header>
     <main class="edit pizza">
       <section class="dough" aria-live="polite"><dl id="dough"></dl><p id="small"></p></section>
-      <p id="split" hidden></p>
+      <p id="split" hidden></p><p id="tiny" hidden></p>
       <fieldset><legend>Wie viele Pizzen?</legend><div class="serv"><button type="button" id="less" aria-label="Weniger">${icon('minus')}</button><output id="count"></output><button type="button" id="more" aria-label="Mehr">${icon('plus')}</button></div></fieldset>
       <fieldset><legend>Wie willst du den Teig führen?</legend>${chips('method', Object.entries(METHOD))}<span class="hint" id="methodinfo"></span></fieldset>
       <div id="autobox">${num('auto', 'Dauer der Autolyse', 10, 60, 5)}</div>
       <div id="bigabox">${num('biga', 'Mehl in der Biga', 30, 100, 5)}</div>
-      <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', [...Object.entries(RISE).map(([k, v]) => [k, v.name]), ['plan', 'Nach Uhrzeit']])}
+      <fieldset><legend>Wie lange darf der Teig gehen?</legend>${chips('rise', [['hours', 'Stunden wählen'], ...Object.entries(RISE).map(([k, v]) => [k, v.name]), ['plan', 'Nach Uhrzeit']])}
+        <div id="hourbox">${num('hours', 'Stunden in der Küche', 0, 48, 1)}</div>
         <div class="when" id="when" hidden><label class="f" for="f-start"><span>Teig ansetzen</span><input type="datetime-local" id="f-start"></label><label class="f" for="f-end"><span>Teig soll fertig sein</span><input type="datetime-local" id="f-end"></label></div>
         <span class="hint" id="riseinfo"></span>
         <div id="plan" hidden><ol class="times" id="times"></ol><button type="button" class="btn wide" id="remind" hidden></button></div></fieldset>
@@ -1739,17 +1746,18 @@ function pizza() {
       <button class="btn main wide" id="keep">Als Rezept speichern</button>
       <button class="btn wide" id="back0">Zurücksetzen</button>
     </main>`);
-  const show = { weight: n => `${n} g`, temp: n => `${n} °C`, auto: n => `${n} Min.` };
+  const show = { weight: n => `${n} g`, temp: n => `${n} °C`, hours: inHours, auto: n => `${n} Min.` };
   const phase = k => /^ph\d$/.test(k) ? Number(k[2]) : -1;
   const value = k => (phase(k) >= 0 ? p.phases[phase(k)] : k === 'own' ? p.own ?? advised(p).share : p[k]);
-  const limits = k => { const box = $(`#p-${k}`).dataset; return k !== 'own' ? [Number(box.min), Number(box.max), Number(box.step)]
+  const limits = k => { const box = $(`#p-${k}`).dataset; return k === 'hours' && LEAVEN[p.leaven].wet ? [...SOUR_HOURS, 1] : k !== 'own' ? [Number(box.min), Number(box.max), Number(box.step)]
     : LEAVEN[p.leaven].wet ? [5, 50, 1] : [.01, 5, null]; };
   const change = (k, n) => {
     const [min, max] = limits(k);
     n = Math.round(Math.min(max, Math.max(min, n)) * 100) / 100;
     if (phase(k) >= 0) p.phases[phase(k)] = Math.round(n);
     else if (k === 'own') p.own = n === advised(p).share ? null : n; else p[k] = n;
-    if (k === 'temp' || k === 'biga') p.own = null;   // die Empfehlung gilt neu
+    if (k === 'hours') p.hours = Math.round(n);
+    if (['temp', 'biga', 'hours'].includes(k)) p.own = null;   // die Empfehlung gilt neu
     paint();
   };
   const nudge = (k, dir) => {
@@ -1769,13 +1777,14 @@ function pizza() {
     $('#tempname').textContent = biga ? 'Temperatur, wo die Biga reift' : 'Temperatur in der Küche';
     $('[data-set=rise][data-v="24"]').textContent = biga ? '1 Tag' : RISE[24].name;
     $$('[data-set=leaven]').forEach(b => { b.disabled = biga && Boolean(LEAVEN[b.dataset.v].wet); });
-    $('#small').textContent = d.lift < 1 && biga
-      ? `So wenig Hefe wiegt kaum eine Küchenwaage. Löse 1 g in 40 ml Wasser auf und nimm davon ${Math.max(1, Math.round(d.lift * 40))} ml. Zieh diese Menge vom Wasser für die Biga ab.`
-      : d.lift < 1
-      ? `So wenig Hefe wiegt kaum eine Küchenwaage. Löse 1 g in 100 ml vom Wasser auf und nimm davon ${Math.max(1, Math.round(d.lift * 100))} ml. Den Rest wegschütten und das Wasser wieder auffüllen.` : `Zusammen ${Math.round(d.total)} g Teig.`;
+    $('#small').textContent = `Zusammen ${Math.round(d.total)} g Teig.`;
+    $('#tiny').hidden = d.lift >= 1;
+    $('#tiny').textContent = `So wenig Hefe wiegt kaum eine Küchenwaage. ${biga ? `Löse 1 g in 40 ml Wasser auf und nimm davon ${Math.max(1, Math.round(d.lift * 40))} ml. Zieh diese Menge vom Wasser für die Biga ab.`
+      : `Löse 1 g in 100 ml vom Wasser auf und nimm davon ${Math.max(1, Math.round(d.lift * 100))} ml. Den Rest wegschütten und das Wasser wieder auffüllen.`}`;
     $('#count').textContent = p.count; $('#less').disabled = p.count <= 1;
     $$('[data-set]').forEach(b => b.setAttribute('aria-pressed', String(p[b.dataset.set]) === b.dataset.v));
-    $$('[data-set=rise]').forEach(b => { b.disabled = b.dataset.v !== 'plan' && (sour ? !SOUR[b.dataset.v] : biga && !BIGA_RISE[b.dataset.v]); });
+    $$('[data-set=rise]').forEach(b => { b.disabled = biga && b.dataset.v === 'hours'; });
+    $('#hourbox').hidden = p.rise !== 'hours';
     const rise = riseOf(p), timed = p.rise === 'plan';
     $('#when').hidden = !timed; $('#plan').hidden = !timed || Boolean(rise.problem);
     $('#keep').disabled = Boolean(rise.problem);
@@ -1787,7 +1796,10 @@ function pizza() {
       paintRemind(rise);
     }
     $('#riseinfo').textContent = rise.problem || (timed ? `${biga ? `Die Biga reift ${lasting(rise.biga)}. ` : ''}${rise.cold ? `Der Teig geht ${rise.cold} im Kühlschrank.` : `Der Teig geht ${rise.long} bei Raumtemperatur.`}${rise.night ? ' Ein Schritt liegt in der Nacht. Verschiebe Start oder Ende, wenn dir das nicht passt.' : ''}${sour ? ' Das Auffrischen vom Sauerteig kommt vorher noch dazu.' : ''}`
-      : ''); if (!timed) $('#riseinfo').textContent = biga ? `Die Biga reift 16 Stunden, am besten bei 16 bis 18 °C. Danach geht der Teig noch ${rise.cold ? `${rise.cold} im Kühlschrank` : `${rise.long} bei Raumtemperatur`}.` : sour ? 'Sauerteig braucht mindestens 8 Stunden. Das Auffrischen vorher kommt noch dazu.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
+      : ''); if (!timed) $('#riseinfo').textContent = biga ? `Die Biga reift 16 Stunden, am besten bei 16 bis 18 °C. Danach geht der Teig noch ${rise.cold ? `${rise.cold} im Kühlschrank` : `${rise.long} bei Raumtemperatur`}.` : sour ? `Sauerteig braucht in der Küche ${SOUR_HOURS.join(' bis ')} Stunden, für mehr nimm den Kühlschrank. Das Auffrischen vorher kommt noch dazu.`
+      : p.rise === 'hours' && !p.hours ? 'Ohne Gehzeit wird der Boden flach und fest. Schon 2 Stunden machen ihn deutlich luftiger.'
+      : p.rise === 'hours' && p.hours < 2 ? 'Das ist sehr kurz. Der Teig bleibt eher flach und schmeckt stärker nach Hefe.'
+      : p.rise === 'hours' && p.hours >= 24 ? 'So lange ohne Kühlschrank reagiert der Teig stark auf Wärme. Miss die Temperatur, und schau zwischendurch nach ihm. Im Kühlschrank gelingt es leichter.' : 'Je länger, desto weniger Hefe und desto mehr Geschmack.';
     const cold = Boolean(rise.cold);
     $('#warm').hidden = !biga && (cold || sour);
     const tip = advised(p);
@@ -1798,7 +1810,7 @@ function pizza() {
     $('#addround').disabled = p.phases.length >= 7;
     $('#cutround').disabled = p.phases.length <= 1;
     p.phases.forEach((n, i) => { $(`#p-ph${i}`).value = `${n} Min.`; });
-    ['auto', 'biga', 'temp', 'weight', 'own', 'water', 'salt', 'oil'].forEach(k => { $(`#p-${k}`).value = (show[k] || percent)(value(k)); });
+    ['auto', 'biga', 'hours', 'temp', 'weight', 'own', 'water', 'salt', 'oil'].forEach(k => { $(`#p-${k}`).value = (show[k] || percent)(value(k)); });
     store.set('kochbuch-pizza', p);
   };
   $$('[data-set]').forEach(b => b.onclick = () => {
@@ -1807,8 +1819,8 @@ function pizza() {
     if (set === 'method') {
       p.method = v;
       if (v === 'biga') { if (LEAVEN[p.leaven].wet) p.leaven = 'fresh'; if (p.rise !== 'plan' && !BIGA_RISE[p.rise]) p.rise = 24; }
-    } else if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet && p.rise !== 'plan' && !SOUR[p.rise]) p.rise = 24; }
-    else { p.rise = v === 'plan' ? v : Number(v); if (v === 'plan' && !(+new Date(p.end) > Date.now())) freshPlan(); }
+    } else if (set === 'leaven') { p.leaven = v; if (LEAVEN[v].wet) p.hours = Math.min(SOUR_HOURS[1], Math.max(SOUR_HOURS[0], p.hours)); }
+    else { p.rise = Number(v) || v; if (v === 'plan' && !(+new Date(p.end) > Date.now())) freshPlan(); }
     paint();
   });
   for (const k of ['start', 'end']) $(`#f-${k}`).onchange = e => {

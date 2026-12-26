@@ -295,7 +295,7 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .times li:not(:last-child)::after{content:"";position:absolute;left:8px;top:20px;bottom:-4px;width:2px;background:var(--soft);opacity:.35}.times time{display:block;font:700 18px/1.3 var(--head)}.times .past{opacity:.5}
 .timing #timers{display:none}
 .run{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 14px;padding:16px 0;border-bottom:1px solid var(--line)}.run>b{font:750 23px/1.1 var(--head);font-variant-numeric:tabular-nums}.run>span{grid-row:2;min-width:0}.run strong{display:block;line-height:1.3;overflow-wrap:anywhere}.run small{color:var(--soft);font-size:14.5px}.run .btn{grid-row:1/3;grid-column:2;padding:0 14px}.run.over0>b{color:var(--brand-ink)}
-#split{margin:16px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:18px;font-size:16px;line-height:1.6}
+#split,#tiny{margin:16px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:18px;font-size:16px;line-height:1.6}
 @media(max-width:480px){.tabs{padding-inline:4px}.tabs a{min-width:0;font-size:12px}}
 .grid.even .card:first-child{grid-column:auto}.grid.even .card:first-child .pic{aspect-ratio:1;height:auto}.grid.even .card:first-child h2{font-size:19px}
 .page .share{margin:32px 0 14px}.page .facts{margin:14px 0 18px}#pizzahint{margin:24px 0 12px}
