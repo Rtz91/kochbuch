@@ -1252,6 +1252,7 @@ async function more() {
       <a href="#timer">${icon('clock')}<span><b>Timer</b><small>Timer starten, alle laufenden sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
+      ${navigator.wakeLock ? '' : `<section class="tip plainbox"><h2>Display</h2><div class="acts"><button class="chip" id="display" aria-pressed="${Boolean(store.get('display'))}">Beim Kochen anlassen</button></div><p class="hint">Gilt nur auf diesem Gerät. Auf dem iPhone hält das deine Musik an.</p></section>`}
       <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
@@ -1259,6 +1260,11 @@ async function more() {
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
+  if ($('#display')) $('#display').onclick = e => {
+    const on = !store.get('display');
+    store.set('display', on || null);
+    e.currentTarget.setAttribute('aria-pressed', on);
+  };
   pickList(); pickPhone(); pickClimate(); pickScale();
   if (!api.access) return;
   if (access) paintHouse(access);
@@ -1344,13 +1350,17 @@ app.addEventListener('change', e => {
 });
 
 /* ---------- Kochansicht ---------- */
-/* Display anlassen. Die Sperre des Browsers gibt es nur über HTTPS. Im Heimnetz läuft stattdessen ein schwarzes
-   Video mit stummer Tonspur. iOS lässt das Display nur an, wenn es Ton haben könnte und sich nicht über loop wiederholt. */
+/* Display anlassen. Die Sperre des Browsers gibt es nur über HTTPS. Im Heimnetz kann stattdessen ein schwarzes
+   Video mit stummer Tonspur laufen. Es hält auf dem iPhone aber die Musik anderer Apps an, deshalb läuft es nur,
+   wenn es unter „Mehr“ eingeschaltet ist. iOS lässt das Display nur an, wenn es Ton haben könnte und sich nicht über loop wiederholt. */
 const CLIP = 'data:video/mp4;base64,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';
 let wake = null, awake = false, clip = null;
+const byClip = () => !navigator.wakeLock && Boolean(store.get('display'));
+// ambient mischt die Töne vom Kochbuch unter laufende Musik, statt sie anzuhalten.
+if (navigator.audioSession) navigator.audioSession.type = 'ambient';
 async function stayAwake(on) {
   awake = on;
-  if (!navigator.wakeLock) { if (on) playClip(); else stopClip(); return; }
+  if (!navigator.wakeLock) { if (on && byClip()) playClip(); else stopClip(); return; }
   try {
     if (on && !wake) {
       const lock = await navigator.wakeLock.request('screen');
@@ -1370,18 +1380,16 @@ function playClip() {
   }
   if (!clip.isConnected) document.body.append(clip);
   if (!clip.paused) return;
-  // ambient mischt sich unter laufende Musik, statt sie anzuhalten. Wo es das nicht gibt, bleibt das Video stumm.
-  if (navigator.audioSession) navigator.audioSession.type = 'ambient'; else clip.muted = true;
+  if (!navigator.audioSession) clip.muted = true;
   clip.play()?.catch(() => { /* der nächste Fingertipp startet es */ });
 }
 function stopClip() {
   if (!clip?.isConnected) return;
   clip.pause(); clip.remove();
-  if (navigator.audioSession) navigator.audioSession.type = 'auto';
 }
 // Ein Video mit Ton darf nur nach einem Fingertipp starten, deshalb schon beim Tippen auf „Kochen starten“.
 document.addEventListener('click', e => {
-  if (!navigator.wakeLock && (awake || e.target.closest?.('a[href*="#koch-"], a[href="#waage"]'))) playClip();
+  if (byClip() && (awake || e.target.closest?.('a[href*="#koch-"], a[href="#waage"]'))) playClip();
 }, true);
 
 /* Angefangenes Kochen. Je Rezept merkt sich das Gerät Schritt und Portionen, vier Tage lang, denn ein Teig geht
