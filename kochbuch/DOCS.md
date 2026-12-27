@@ -59,6 +59,16 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 Schließt du die Kochansicht, merkt sich das Handy den Schritt und die Portionen. Auf der Übersicht, auf der Pizza-Seite und im Rezept steht dann **Weiter bei Schritt …**. War die Kochansicht noch offen, als du die App geschlossen hast, öffnet sie sich beim nächsten Start von selbst, bis zu 12 Stunden lang. Der Hinweis verschwindet nach dem letzten Schritt, mit dem Kreuz daneben oder nach vier Tagen.
 
+## Küchenwaage
+
+Eine Bluetooth-Waage zeigt beim Kochen live an, wie viel noch fehlt. Eingebunden wird sie in Home Assistant, das Kochbuch liest nur den Gewichtssensor. Damit geht jede Waage, die dort einen Sensor in g, kg, oz oder lb liefert.
+
+1. Waage in Home Assistant einrichten. Für die HOTO Smart Kitchen Scale QWCFC001 gibt es eine [Erweiterung über HACS](https://github.com/osnwt/ha-hoto-scale-integration), sie kommt nicht von uns.
+2. Im Kochbuch unter **Mehr > Küchenwaage** den Sensor wählen.
+3. Beim Kochen unter den Zutaten auf **Abwiegen** tippen. Vorher die Schüssel auf die Waage stellen, sonst danach **Auf null** tippen.
+
+**Nächste Zutat** zählt wieder ab null, die Schüssel kann also stehen bleiben. Milliliter wiegt das Kochbuch nur bei Wasser, Milch, Sahne und Brühe, dort entspricht 1 ml etwa 1 g.
+
 ## Pizzateig-Rechner
 
 Der Reiter **Pizza** sammelt alles rund um Pizza: deinen zuletzt eingestellten Teig, den nächsten Schritt vom Zeitplan, solange Erinnerungen dafür eingeschaltet sind (Antippen zeigt den ganzen Ablauf, dort beendest du ihn auch), und alle Rezepte mit „Pizza“ im Namen, in den Kategorien oder den Stichworten. Bei Teigen stehen Hydration und Führung dabei, gelesen aus Zutaten und Text. **Teig berechnen** öffnet den Rechner. Er bestimmt Mehl, Wasser, Salz und Hefe oder Sauerteig nach Anzahl, Hydration und Gehzeit, immer für neapolitanische Pizza, und legt auf Wunsch ein Rezept daraus an. Mit **Stunden wählen** stellst du drei Zeiten einzeln ein: Ruhen nach dem Kneten, Kühlschrank und draußen vor dem Backen, jeweils 0 bis 48 Stunden. Darunter steht die Summe, und die Hefe richtet sich nach allen drei Zeiten. **1 Tag kühl** und **2 Tage kühl** sind feste Vorgaben mit 1 Stunde Ruhe und 3 Stunden draußen. Bei Teigen ohne Kühlschrank passt er die Hefe an die Temperatur in der Küche an. Unter **Mehr > Küchentemperatur** wählst du dafür einen Temperatursensor oder ein Thermostat aus Home Assistant, dann übernimmt der Rechner den Messwert. Du kannst ihn trotzdem von Hand ändern. Hefe, Wasser, Salz und Öl stehen in Prozent vom Mehl. Zur Hefe zeigt er eine Empfehlung, die du mit Plus und Minus oder durch Eintippen änderst. Bei einer anderen Gehzeit, Hefeart oder Temperatur gilt wieder die neue Empfehlung.

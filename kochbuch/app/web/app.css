@@ -321,3 +321,11 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .resume a{flex:1;min-width:0;color:inherit;text-decoration:none;padding:7px 0}.resume b,.resume small{display:block}.resume b{font-size:17px;overflow-wrap:anywhere}.resume small{color:var(--brand-ink);font-weight:600;font-size:15px;margin-top:2px}
 .resume .round{flex:none;background:none;box-shadow:none;color:var(--soft)}
 @media print{.resume{display:none}}
+/* Abwiegen mit der Küchenwaage */
+.weigh{display:none;margin-top:18px}.hasscale .weigh{display:inline-flex}.cook .weigh{background:#ffffff1f;color:#fff}
+.weighing{text-align:center}.weighing p{margin:0;color:var(--soft)}.weighing h2{margin:4px 0 14px;overflow-wrap:anywhere}
+.weighing output{display:block;font:750 clamp(38px,11vw,54px)/1.1 var(--head);font-variant-numeric:tabular-nums}
+.weighing [id=w-now]{min-height:3em;font-variant-numeric:tabular-nums}
+.wbar{height:14px;border-radius:7px;background:var(--field);overflow:hidden;margin:18px 0 12px}.wbar i{display:block;height:100%;width:0;border-radius:7px;background:var(--herb);transition:width .25s}
+[data-state=good] .wbar i{background:var(--yolk)}[data-state=over] .wbar i{background:var(--bad,#b3261e)}[data-state=over] output{color:var(--bad,#b3261e)}
+.weighing .row{margin-top:10px}.weighing .link{margin-top:8px}

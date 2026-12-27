@@ -23,6 +23,7 @@ const ICONS = {
   camera: 'M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 10a3.500 3.500 0 100 7 3.500 3.500 0 000-7z',
 };
 Object.assign(ICONS, {
+  scale: 'M5 8.500h14l1.500 11h-17zM8 8.500V6h8v2.500M12 16.500l2.200-3.200M8.500 16.500a3.500 3.500 0 017 0',
   book: 'M5 4.500h11a3 3 0 013 3V20H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11',
   week: 'M5 6h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1zM4 10.500h16M8.500 3.500V7M15.500 3.500V7',
   cart: 'M3 4h2.500l2.200 11h10.300L20.500 7.500H6.200M9 19.500h.01M17 19.500h.01',
@@ -97,6 +98,9 @@ const serverApi = {
   async canCook() { return (await this.call('GET', 'api/import')).ideen; },
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
   async estimate(id, signal) { return this.wait(await this.call('POST', `api/recipes/${id}/nutrition`), signal); },
+  scale() { return this.call('GET', 'api/scale'); },
+  setScale(id) { return this.call('PUT', 'api/scale', { id }); },
+  weight() { return this.call('GET', 'api/scale/now'); },
   climate() { return this.call('GET', 'api/climate'); },
   setClimate(id) { return this.call('PUT', 'api/climate', { id }); },
   phones() { return this.call('GET', 'api/phones'); },
@@ -1076,6 +1080,95 @@ function paintClimate() {
     paintClimate();
   };
 }
+
+/* ---------- Küchenwaage ---------- */
+let scale = null;                    // Gewichtssensoren aus Home Assistant und der gewählte
+const loadScale = async () => {
+  if (api.scale) try { scale = await api.scale(); } catch { /* der letzte Stand bleibt */ }
+  document.body.classList.toggle('hasscale', Boolean(scale?.chosen));
+};
+async function pickScale() {
+  if (scale) paintScale();
+  const before = JSON.stringify(scale);
+  await loadScale();
+  if (scale && JSON.stringify(scale) !== before && document.activeElement !== $('#f-scale')) paintScale();
+}
+function paintScale() {
+  if (!$('#scale')) return;
+  const { sensors, chosen } = scale, gone = chosen && !sensors.some(s => s.id === chosen);
+  $('#scale').innerHTML = `<section class="tip plainbox"><h2>Küchenwaage</h2>${sensors.length || gone ? `<label class="f" for="f-scale"><span>Waage aus Home Assistant</span><select id="f-scale"><option value="">Keine</option>${gone ? `<option value="${esc(chosen)}" selected>${esc(chosen)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === chosen ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+    <p class="hint">Beim Kochen steht dann unter den Zutaten „Abwiegen“. Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keine Waage. Sobald dort eine eingerichtet ist, wählst du sie hier aus.</p>'}</section>`;
+  if ($('#f-scale')) $('#f-scale').onchange = async e => {
+    const id = e.target.value;
+    try {
+      await api.setScale(id); scale.chosen = id;
+      document.body.classList.toggle('hasscale', Boolean(id));
+      toast(id ? 'Waage gewählt' : 'Ohne Waage');
+    } catch (err) { toast(err.message); }
+    paintScale();
+  };
+}
+// Zielgewicht in Gramm. Milliliter zählen nur bei Zutaten, die etwa so schwer sind wie Wasser.
+function gramsOf(it, factor) {
+  const unit = String(it.unit || '').toLowerCase(), n = (it.a ?? 0) * factor;
+  if (!(n > 0)) return null;
+  if (['g', 'gramm', 'kg'].includes(unit)) return unit === 'kg' ? n * 1000 : n;
+  const liquid = { ml: 1, cl: 10, dl: 100, l: 1000, liter: 1000 }[unit];
+  return liquid && /(wasser|milch|bruhe|fond|sahne)\b/.test(plain(it.name)) ? n * liquid : null;
+}
+const weighable = (list, factor) => list.filter(it => gramsOf(it, factor)).sort((a, b) => LATER.test(b.name) - LATER.test(a.name));
+const weighButton = (list, factor, step) => weighable(list, factor).length ? `<button class="btn weigh" data-weigh="${step}">${icon('scale')}Abwiegen</button>` : '';
+const grammage = n => `${(Math.abs(n) < 20 ? Math.round(n * 10) / 10 : Math.round(n)).toLocaleString('de-DE', { useGrouping: false })} g`;
+
+/* Führt Zutat für Zutat durchs Abwiegen. zero ist das Gewicht, das nicht zählt: Schüssel und alles davor. */
+function weigh(r, items, list, factor) {
+  const todo = weighable(list, factor);
+  let at = 0, zero = null, raw = null, live = false, problem = '';
+  return sheet(`<div class="weighing"><p id="w-count"></p><h2 id="w-name"></h2><output id="w-left"></output><div class="wbar" aria-hidden="true"><i></i></div><p id="w-now"></p>
+    <div class="row"><button type="button" class="btn" id="w-zero">Auf null</button><button type="button" class="btn main" id="w-next"></button></div><button type="button" class="link" data-close>Schließen</button></div>`, (box, close) => {
+    const paint = () => {
+      const it = todo[at], goal = gramsOf(it, factor), net = live ? raw - zero : 0, left = goal - net;
+      const slack = Math.max(.2, Math.min(5, goal * .01)), state = !live ? 'wait' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
+      $('.weighing', box).dataset.state = state;
+      $('#w-count').textContent = `Zutat ${at + 1} von ${todo.length}`;
+      $('#w-name').textContent = it.name;
+      $('#w-left').textContent = !live ? grammage(goal) : state === 'good' ? 'Passt' : left > 0 ? `Noch ${grammage(left)}` : `${grammage(-left)} zu viel`;
+      $('#w-now').textContent = live ? `${grammage(net)} von ${grammage(goal)}` : problem || 'Schalte die Waage ein. Bis sie verbunden ist, kann es eine halbe Minute dauern.';
+      $('.wbar i', box).style.width = `${Math.min(100, Math.max(0, net / goal * 100))}%`;
+      $('#w-zero').disabled = !live;
+      $('#w-next').textContent = at === todo.length - 1 ? 'Fertig' : 'Nächste Zutat';
+    };
+    const read = async () => {
+      if (!box.open || !box.contains(count)) return;
+      if (document.visibilityState === 'visible') {
+        try {
+          const now = await api.weight();
+          ({ live } = now); problem = '';
+          if (live) {
+            raw = now.grams;
+            // Beim ersten Wert steht die Schüssel schon da. Weniger als null heißt: Sie wurde weggenommen oder die Waage selbst auf null gestellt.
+            if (zero == null || raw < zero - 2) zero = raw;
+          }
+        } catch (err) { live = false; problem = err.message; }
+        if (!box.open || !box.contains(count)) return;
+        paint();
+      }
+      setTimeout(read, live ? 400 : 1500);
+    };
+    const count = $('#w-count', box);
+    $('#w-zero').onclick = () => { zero = raw; paint(); };
+    $('#w-next').onclick = () => {
+      const i = items.indexOf(todo[at]), done = ticked.get(r.id) || new Set();
+      done.add(i); ticked.set(r.id, done);
+      $$(`[data-tick="${i}"]`).forEach(x => { x.checked = true; });
+      if (at === todo.length - 1) { close(true); return; }
+      at++; if (live) zero = raw;
+      paint();
+    };
+    paint();
+    setTimeout(read);
+  });
+}
 function paintPhones() {
   if (!$('#phones')) return;
   const mine = store.get('handy') || {};
@@ -1106,14 +1199,14 @@ async function more() {
       <a href="#timer">${icon('clock')}<span><b>Laufende Timer</b><small>Alle Timer und Erinnerungen sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
-      <div id="phones"></div><div id="climate"></div><div id="lists"></div><div id="house"></div></main>`);
+      <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
     store.set('look', look || null);
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  pickList(); pickPhone(); pickClimate();
+  pickList(); pickPhone(); pickClimate(); pickScale();
   if (!api.access) return;
   if (access) paintHouse(access);
   const before = JSON.stringify(access);
@@ -1254,10 +1347,10 @@ function cook(r) {
     <header><button class="round" id="quit" aria-label="Kochansicht schließen">${icon('x')}</button><p>${esc(r.title)}</p><span style="width:46px"></span></header>
     <div class="prog" aria-hidden="true">${'<i></i>'.repeat(pages)}</div>
     <div class="slides" tabindex="0" aria-label="Schritte">
-      ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul></div></section>` : ''}
+      ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul>${weighButton(items, factor, -1)}</div></section>` : ''}
       ${steps.map((s, i) => {
         const need = neededFor(s, items);
-        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>` : ''}</div></section>`;
+        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>${weighButton(need, factor, i)}` : ''}</div></section>`;
       }).join('')}
     </div>
     <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
@@ -1272,6 +1365,7 @@ function cook(r) {
   const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
   let settle;
   box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { if (!box.isConnected) return; const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
+  $$('[data-weigh]').forEach(b => b.onclick = () => weigh(r, items, b.dataset.weigh < 0 ? items : neededFor(steps[b.dataset.weigh], items), factor));
   const leave = () => goBack(`r-${r.id}`);
   $('#quit').onclick = leave;
   $('#prev').onclick = () => to(at - 1);
@@ -2230,6 +2324,6 @@ refresh().then(() => {
   api.canCook().then(ok => { noService = !ok; }).catch(() => {});
   checkDraw();
   api.phones?.().then(p => { phones = p; }).catch(() => {});
-  loadClimate();
+  loadClimate(); loadScale();
 });
 if (!window.KOCHBUCH_API && window === top && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
