@@ -59,7 +59,7 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 Schließt du die Kochansicht, merkt sich das Handy den Schritt und die Portionen. Auf der Übersicht, auf der Pizza-Seite und im Rezept steht dann **Weiter bei Schritt …**. War die Kochansicht noch offen, als du die App geschlossen hast, öffnet sie sich beim nächsten Start von selbst, bis zu 12 Stunden lang. Der Hinweis verschwindet nach dem letzten Schritt, mit dem Kreuz daneben oder nach vier Tagen.
 
-Über HTTPS bleibt das Display an, solange die Kochansicht oder die Waage offen ist. Im Heimnetz ohne HTTPS schaltest du das unter **Mehr > Display** ein. Dann läuft unsichtbar ein stummes Video mit, das auf dem iPhone die Musik anderer Apps anhält. Alternativ kann die App von Home Assistant auf dem iPhone das Display selbst anlassen: in ihren Einstellungen unter **Companion App** den Kiosk-Modus und dort **Keep screen on** einschalten ([Anleitung](https://companion.home-assistant.io/docs/integrations/ios-kiosk-mode)).
+Solange die Kochansicht oder die Waage offen ist, soll das Display anbleiben. Über HTTPS erledigt das der Browser selbst. Im Heimnetz ohne HTTPS läuft dafür unsichtbar ein schwarzes Bild ohne Ton mit, das das Gerät nicht verlässt. Geht das Display trotzdem aus, gibt es unter **Mehr > Display** einen anderen Weg, der auf dem iPhone aber die Musik anderer Apps anhält. Alternativ kann die App von Home Assistant auf dem iPhone das Display selbst anlassen: in ihren Einstellungen unter **Companion App** den Kiosk-Modus und dort **Keep screen on** einschalten ([Anleitung](https://companion.home-assistant.io/docs/integrations/ios-kiosk-mode)).
 
 ## Küchenwaage
 
