@@ -15,12 +15,16 @@ import sys
 import tempfile
 import types
 
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXT = pathlib.Path(sys.argv[1]) / "custom_components/hoto_scale"
 SITE = pathlib.Path(sys.argv[2])
-RUNNING, DONE, WRONG_TOKEN, REJECTED, BROKEN = 1, 2, 3, 4, 5
+RUNNING, DONE, WRONG_TOKEN, REJECTED, BROKEN, PAIRED = 1, 2, 3, 4, 5, 6
 
 
 def load(name):
@@ -100,6 +104,74 @@ class Scale:
         return c + AESCCM(self.key, tag_length=4).encrypt(self.iv + bytes(4) + c + bytes(2), plain, None)
 
 
+def point(key):
+    return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)[1:]
+
+
+class NewScale(Scale):
+    """Die Seite der Waage beim Koppeln, nach der Beschreibung für Xiaomi-Roller (nicht an echten Geräten geprüft)."""
+
+    def __init__(self, refuse=None, device_id=b"blt.3.testtesttest00", remote=None):
+        super().__init__(b"")
+        self.refuse, self.device_id, self.remote, self.expect = refuse, device_id, remote, []
+        self.key_pair = ec.generate_private_key(ec.SECP256R1())
+
+    def feed(self, channel, data):
+        self.log.append((channel, data))
+        h = bytes.fromhex
+        if self.stage == "idle":
+            assert (channel, data) == (0, h("a2000000"))
+            self.stage = "info_header"
+            return [self.send_parcel(b"\1\0\0\0" + self.device_id)]
+        if self.stage in ("info_header", "key_header"):
+            assert (channel, data) == (1, h("00000101"))
+            self.stage = self.stage.replace("header", "ok")
+            return [(i + 1).to_bytes(2, "little") + f for i, f in enumerate(self.frames)]
+        if self.stage == "info_ok":
+            assert (channel, data) == (1, h("00000100"))
+            self.stage = "set_key"
+        elif self.stage == "set_key":
+            assert (channel, data) == (0, h("15000000"))
+            self.stage = "public"
+            if self.refuse == "key":
+                return [h("e1000000")]
+        elif self.stage == "public":
+            assert (channel, data) == (1, h("000000030400"))
+            self.stage, self.want = "public_data", 4
+            return [h("00000101")]
+        elif self.stage in ("public_data", "id_data"):
+            assert channel == 1 and data[1] == 0 and data[0] == len(self.expect) + 1
+            self.expect.append(data[2:])
+            if len(self.expect) < self.want:
+                return []
+            got, self.expect = b"".join(self.expect), []
+            if self.stage == "public_data":
+                peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b"\4" + got)
+                secret = self.key_pair.exchange(ec.ECDH(), peer)
+                keys = HKDF(SHA256(), 64, None, b"mible-setup-info").derive(secret)
+                self.token, self.id_key = keys[:12], keys[28:44]
+                self.stage = "key_header"
+                return [h("00000100"), self.send_parcel(self.remote or point(self.key_pair))]
+            plain = AESCCM(self.id_key, tag_length=4).decrypt(bytes(range(0x10, 0x1c)), got, b"devID")
+            assert plain == self.device_id
+            self.stage = "pair"
+            return [h("00000100")]
+        elif self.stage == "key_ok":
+            assert (channel, data) == (1, h("00000100"))
+            self.stage = "id"
+        elif self.stage == "id":
+            assert channel == 1 and data[:4] == bytes(4) and len(data) == 6
+            self.stage, self.want = "id_data", int.from_bytes(data[4:], "little")
+            return [h("00000101")]
+        elif self.stage == "pair":
+            assert (channel, data) == (0, h("13000000"))
+            self.stage = "paired"
+            return [h("12000000" if self.refuse == "end" else "11000000")]
+        else:
+            raise AssertionError(f"unerwartet in {self.stage}: {data.hex()}")
+        return []
+
+
 class Host:
     def __init__(self, exe):
         self.p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -114,7 +186,18 @@ class Host:
         return int(state), [(int(o[0]), bytes.fromhex(o[2:])) for o in out]
 
     def login(self, token, scale, change=lambda n, m: [m]):
-        state, out = self.step(f"start {token.hex()} {secrets.token_hex(16)}")
+        return self.run(f"start {token.hex()} {secrets.token_hex(16)}", scale, change)
+
+    def pair(self, scale, change=lambda n, m: [m]):
+        key = ec.generate_private_key(ec.SECP256R1())
+        return self.run(f"pair {point(key).hex()} {key.private_numbers().private_value:064x}", scale, change)
+
+    def token(self):
+        token, ready, code = self.ask("t -")
+        return bytes.fromhex(token), ready == "1", int(code, 16)
+
+    def run(self, line, scale, change):
+        state, out = self.step(line)
         todo, n = list(out), 0
         while todo and state == RUNNING:
             for answer in scale.feed(*todo.pop(0)):
@@ -213,6 +296,23 @@ for _ in range(3000):  # beliebiger Müll darf nichts zum Absturz bringen
         host.step("m " + (rnd.choice((rnd.randbytes(rnd.randrange(24)), bytes.fromhex("00000101"),
                                       bytes.fromhex("00000100"), bytes(4) + b"\2\0")).hex() or "-"))
 assert host.login(token, Scale(token)) == DONE
+
+for size in (20, 1, 13, 14, 15, 16, 17, 31, 32, 33, 60):
+    for _ in range(5):
+        scale = NewScale(device_id=secrets.token_bytes(size))
+        assert host.pair(scale) == PAIRED and scale.stage == "paired"
+        token, ready, _ = host.token()
+        assert ready and token == scale.token
+        # Mit dem neuen Token kommt auch die Erweiterung an die Waage
+        assert host.login(token, Scale(token)) == DONE
+        asyncio.run(reference_login(token, Scale(token)))
+assert host.pair(NewScale(refuse="key")) == REJECTED and host.token()[1:] == (False, 0xE1)
+assert host.pair(NewScale(refuse="end")) == REJECTED and host.token()[1:] == (True, 0x12)
+assert host.pair(NewScale(remote=bytes(63) + b"\1")) == BROKEN, "Punkt liegt nicht auf der Kurve"
+assert host.pair(NewScale(device_id=b"")) == BROKEN
+assert host.pair(NewScale(), lambda n, m: [] if n == 5 else [m]) == RUNNING and not host.token()[1]
+assert host.login(token, Scale(token)) == DONE
+print("Koppeln an der nachgestellten Waage: ok")
 host.p.stdin.close()
 assert host.p.wait() == 0
 print("Falsches Token, Ablehnung, Aussetzer und Müll: ok")

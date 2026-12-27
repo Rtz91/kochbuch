@@ -1,7 +1,14 @@
 """HOTO-Küchenwaage QWCFC001 direkt über Bluetooth, ohne Erweiterung in Home Assistant."""
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, ble_client, sensor, text_sensor
+from esphome.components import (
+    binary_sensor,
+    ble_client,
+    button,
+    esp32_ble_tracker,
+    sensor,
+    text_sensor,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -14,15 +21,22 @@ from esphome.const import (
 )
 
 DEPENDENCIES = ["ble_client"]
-AUTO_LOAD = ["ble_device_base", "binary_sensor", "hmac_sha256", "sensor", "text_sensor"]
+AUTO_LOAD = ["ble_device_base", "binary_sensor", "button", "hmac_sha256", "sensor", "text_sensor"]
 MULTI_CONF = True
 
 CONF_CONNECTED = "connected"
+CONF_PAIR = "pair"
 CONF_STABLE = "stable"
 CONF_TOKEN = "token"
 
 hoto_scale_ns = cg.esphome_ns.namespace("hoto_scale")
-HotoScale = hoto_scale_ns.class_("HotoScale", cg.Component, ble_client.BLEClientNode)
+HotoScale = hoto_scale_ns.class_(
+    "HotoScale",
+    cg.Component,
+    ble_client.BLEClientNode,
+    esp32_ble_tracker.ESPBTDeviceListener,
+)
+PairButton = hoto_scale_ns.class_("PairButton", button.Button)
 
 
 def token(value):
@@ -41,7 +55,9 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(HotoScale),
-            cv.Required(CONF_TOKEN): cv.sensitive(token) if hasattr(cv, "sensitive") else token,
+            # Ohne Token wird die Waage über die Taste gekoppelt.
+            cv.Optional(CONF_TOKEN): cv.sensitive(token),
+            cv.Optional(CONF_PAIR): button.button_schema(PairButton, icon="mdi:bluetooth-connect"),
             cv.Optional(CONF_WEIGHT): sensor.sensor_schema(
                 unit_of_measurement="g",
                 accuracy_decimals=1,
@@ -60,14 +76,21 @@ CONFIG_SCHEMA = (
     )
     .extend(cv.COMPONENT_SCHEMA)
     .extend(ble_client.BLE_CLIENT_SCHEMA)
+    .extend(esp32_ble_tracker.ESP_BLE_DEVICE_SCHEMA)
 )
 
 
 async def to_code(config):
-    raw = cg.ArrayInitializer(*bytes.fromhex(config[CONF_TOKEN]))
-    var = cg.new_Pvariable(config[CONF_ID], raw)
+    var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await ble_client.register_ble_node(var, config)
+    await esp32_ble_tracker.register_ble_device(var, config)
+
+    if CONF_TOKEN in config:
+        cg.add(var.set_token(cg.ArrayInitializer(*bytes.fromhex(config[CONF_TOKEN]))))
+    if CONF_PAIR in config:
+        pair = await button.new_button(config[CONF_PAIR])
+        cg.add(pair.set_scale(var))
 
     if CONF_WEIGHT in config:
         cg.add(var.set_weight_sensor(await sensor.new_sensor(config[CONF_WEIGHT])))

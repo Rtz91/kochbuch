@@ -1,6 +1,7 @@
 # M5Stack NanoC6 liest die HOTO-Küchenwaage QWCFC001 selbst aus, ohne Erweiterung in Home Assistant.
 # Zugangsdaten stehen in ESPHome unter "Secrets", nicht hier:
-#   wifi_ssid, wifi_password, waage_mac und waage_token (alle in Anführungszeichen)
+#   wifi_ssid und wifi_password, beide in Anführungszeichen
+# Die Waage koppelt der NanoC6 selbst: in Home Assistant auf "Koppeln" tippen.
 esphome:
   name: kuechenwaage
   friendly_name: Küchenwaage
@@ -32,11 +33,12 @@ esp32_ble_tracker:
 
 ble_client:
   - id: waage
-    mac_address: !secret waage_mac
+    mac_address: "00:00:00:00:00:00"   # trägt der NanoC6 beim Koppeln selbst ein
 
 hoto_scale:
   ble_client_id: waage
-  token: !secret waage_token
+  pair:
+    name: Koppeln
   weight:
     name: Gewicht
   stable:
