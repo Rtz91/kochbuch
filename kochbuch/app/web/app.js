@@ -222,7 +222,23 @@ function namedIn(step, twins) {
     return Math.abs(a - b) < .01 && unit === other && plain(x.name).includes(twinKey(it));
   }));
 }
-function neededFor(step, items, steps = [step]) {
+// Für jeden Schritt die Zutaten, die er braucht.
+const GRAIN = /(reis|nudeln?|pasta|spaghetti|penne|kartoffeln?|couscous|bulgur|linsen|quinoa|hirse|polenta|graupen)$/, BOIL = /^(auf|vor|gar)?(koch|garen$|gart$|gegart$|quell|kochel)|^gar$/;
+function neededIn(steps, items) {
+  const out = steps.map(s => neededFor(s, items, steps));
+  // Nennt kein Schritt das Wasser, gehört es dorthin, wo Reis, Nudeln oder Ähnliches kochen. Sonst ginge es verloren.
+  for (const it of items) {
+    if (!it.name || out.some(need => need.includes(it))) continue;
+    const at = twinKey(it) !== 'wasser' ? -1 : steps.findIndex((s, i) => {
+      const words = plain(s).split(/[^a-z0-9]+/);
+      return words.some(w => GRAIN.test(w)) && words.some(w => BOIL.test(w)) && !out[i].some(x => twinKey(x) === 'wasser');
+    });
+    // Ohne so einen Schritt steht eine doppelte Zutat lieber einmal zu viel da als gar nicht.
+    steps.forEach((s, i) => { if (at < 0 ? matching(s, items).includes(it) : i === at) out[i] = items.filter(x => x === it || out[i].includes(x)); });
+  }
+  return out;
+}
+function neededFor(step, items, steps) {
   const all = matching(step, items);
   return all.filter(it => {
     const twins = items.filter(x => x.name && twinKey(x) === twinKey(it));
@@ -1459,7 +1475,7 @@ function wireCooking() {
 }
 
 function cook(r) {
-  const items = parseIngredients(r.ingredients), factor = factorOf(r), steps = stepsOf(r);
+  const items = parseIngredients(r.ingredients), factor = factorOf(r), steps = stepsOf(r), needs = neededIn(steps, items);
   const pages = steps.length + (items.length ? 1 : 0), off = items.length ? 1 : 0;
   mount(`<div class="cook">
     <header><button class="round" id="quit" aria-label="Kochansicht schließen">${icon('x')}</button><p>${esc(r.title)}</p><span style="width:46px"></span></header>
@@ -1467,7 +1483,7 @@ function cook(r) {
     <div class="slides" tabindex="0" aria-label="Schritte">
       ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul>${weighButton(items, factor, -1)}</div></section>` : ''}
       ${steps.map((s, i) => {
-        const need = neededFor(s, items, steps);
+        const need = needs[i];
         return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>${weighButton(need, factor, i)}` : ''}</div></section>`;
       }).join('')}
     </div>
@@ -1483,7 +1499,7 @@ function cook(r) {
   const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
   let settle;
   box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { if (!box.isConnected) return; const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
-  $$('[data-weigh]').forEach(b => b.onclick = () => weigh(r, items, b.dataset.weigh < 0 ? items : neededFor(steps[b.dataset.weigh], items, steps), factor));
+  $$('[data-weigh]').forEach(b => b.onclick = () => weigh(r, items, b.dataset.weigh < 0 ? items : needs[b.dataset.weigh], factor));
   const leave = () => goBack(`r-${r.id}`);
   $('#quit').onclick = leave;
   $('#prev').onclick = () => to(at - 1);

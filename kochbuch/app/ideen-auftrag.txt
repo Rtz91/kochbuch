@@ -11,7 +11,7 @@ So gehst du vor:
 Regeln für die Felder:
 - Alles auf Deutsch, mit Gramm, Millilitern, EL, TL und Grad Celsius (Ober-/Unterhitze).
 - zutaten: eine Zutat pro Zeile, Menge zuerst, zum Beispiel "250 g Mehl", "1/2 TL Salz", "3 Eier". Ohne Aufzählungszeichen. Gibt es Gruppen, steht davor eine eigene Zeile mit Doppelpunkt, zum Beispiel "Für die Soße:".
-- schritte: ein Arbeitsschritt pro Zeile, ohne Nummern. Zeiten ausschreiben, zum Beispiel "20 Minuten".
+- schritte: ein Arbeitsschritt pro Zeile, ohne Nummern. Zeiten ausschreiben, zum Beispiel "20 Minuten". Jede Zutat kommt in dem Schritt vor, in dem sie gebraucht wird, auch Wasser zum Kochen. Steht eine Zutat zweimal in der Liste, nennt jeder Schritt seine Menge, zum Beispiel "Den Reis mit 600 ml Wasser aufkochen."
 - vorbereiten und kochen: Minuten als ganze Zahl.
 - portionen: die gewünschte Anzahl. einheit: "Portionen", wenn nichts anderes besser passt.
 - aufwand: einfach, mittel oder anspruchsvoll.
