@@ -342,3 +342,8 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .dial[data-state=good] #s-ring{stroke:var(--yolk)}.dial[data-state=over] #s-ring{stroke:var(--bad)}.dial[data-state=over] output,.dial[data-state=over] #s-top{color:var(--bad)}
 #s-hint{text-align:center;margin:16px 0}#s-hint:empty{margin:8px 0}#s-zero{margin-bottom:22px}
 .noscale{text-align:center;white-space:normal}.noscale svg{width:44px;height:44px;margin-bottom:10px}.noscale .btn{margin-top:16px}.noscale a.btn{color:var(--on-yolk)}
+/* Eigener Timer */
+.newtimer{background:var(--field);border-radius:22px;padding:18px;margin:18px 0 12px}.newtimer h2{font-size:22px;margin-bottom:12px}
+.newtimer input,.newtimer .chip{background:var(--bg)}
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}.quick .chip{padding:0;min-height:46px;justify-content:center}
+.own{display:flex;align-items:end;gap:8px}.own .f{flex:1;margin:0}.own .btn{flex:none;min-height:53px}

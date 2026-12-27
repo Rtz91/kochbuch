@@ -371,7 +371,7 @@ function home() {
   if (!filters.includes(view.filter)) view.filter = 'Alle';
   mount(`
     <header class="top"><div>
-      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><a class="round" href="#waage" aria-label="Küchenwaage" title="Küchenwaage">${icon('scale')}</a></div>
+      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Timer" title="Timer">${icon('clock')}</a><a class="round" href="#waage" aria-label="Küchenwaage" title="Küchenwaage">${icon('scale')}</a></div>
       <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
     </div></header>
     <main>
@@ -1249,7 +1249,7 @@ let access = null;                   // zuletzt bekannter Stand, damit die Seite
 const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
-      <a href="#timer">${icon('clock')}<span><b>Laufende Timer</b><small>Alle Timer und Erinnerungen sehen und beenden</small></span></a>
+      <a href="#timer">${icon('clock')}<span><b>Timer</b><small>Timer starten, alle laufenden sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
       <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
@@ -1466,14 +1466,16 @@ let timers = store.get('kochbuch-timer') || [];
 let audio;
 app.addEventListener('click', e => {
   const b = e.target.closest('[data-timer]');
-  if (!b) return;
+  if (b) startTimer(Number(b.dataset.timer), b.dataset.label, b.dataset.dish);
+});
+function startTimer(seconds, label, dish) {
   // Der Ton muss beim Antippen freigeschaltet werden, sonst bleibt er auf dem Handy stumm.
   try { audio ||= new AudioContext(); audio.resume(); } catch { /* dann ohne Ton */ }
-  const timer = { id: Date.now(), end: Date.now() + b.dataset.timer * 1000, label: b.dataset.label, dish: b.dataset.dish };
+  const timer = { id: Date.now(), end: Date.now() + seconds * 1000, label, dish };
   timers.push(timer);
   tick();
   if (store.get('handy')) tellPhone(timer); else offerPhone();
-});
+}
 /* Der Server meldet sich über die App von Home Assistant, auch wenn das Handy gesperrt ist. */
 async function tellPhone(timer) {
   const phone = store.get('handy');
@@ -1484,7 +1486,7 @@ async function tellPhone(timer) {
   try {
     timer.push = await api.timerStart({ seconds, phone: phone.id, loud: Boolean(phone.loud), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
     if (!timers.includes(timer)) api.timerStop(timer.push).catch(() => {});   // inzwischen beendet
-    else tick();
+    else { tick(); if ($('#running')) loadTimers(); }   // zeigt gleich, welches Handy klingelt
   } catch { timer.push = ''; toast('Der Timer läuft hier, aber dein Handy kann sich gerade nicht melden.'); }
 }
 function endTimer(id) {
@@ -1568,15 +1570,37 @@ function paintRunning() {
     box.dataset.key = key;
     const name = id => phones?.find(p => p.id === id)?.name;
     box.innerHTML = all.length ? all.map(t => `<div class="run"><b></b><span><strong>${esc(t.title)}</strong><small>${clock(t.end)}${t.phone ? ` auf ${esc(name(t.phone) || 'dem Handy')}` : ', nur auf diesem Gerät'}</small></span><button class="btn" aria-label="${esc(t.title)} beenden">Beenden</button></div>`).join('')
-      : '<div class="empty"><h2>Gerade läuft kein Timer</h2><p>Tippe in einem Rezept auf eine Zeit oder lass dich im Pizzateig-Rechner erinnern.</p></div>';
+      : '<div class="empty"><h2>Gerade läuft kein Timer</h2><p>Starte oben einen, tippe in einem Rezept auf eine Zeit oder lass dich im Pizzateig-Rechner erinnern.</p></div>';
     $$('.run button', box).forEach((b, i) => b.onclick = () => { b.disabled = true; all[i].stop(); });
   }
   $$('.run', box).forEach((n, i) => { const left = Math.max(0, Math.ceil((all[i].end - Date.now()) / 1000)); $('b', n).textContent = left ? countdown(left) : 'Fertig'; n.classList.toggle('over0', !left); });
   if (Date.now() - remoteAt > 10_000 && document.visibilityState === 'visible') loadTimers();
 }
+const QUICK = [1, 3, 5, 8, 10, 15, 20, 30];   // Minuten, ein Tipp startet sofort
 function timerPage() {
-  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Laufende Timer</h1></div></header><main class="edit" id="running"></main>`);
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Timer</h1></div></header><main class="edit">
+    <form class="newtimer" id="newtimer" novalidate><h2>Neuer Timer</h2>
+      <label class="f" for="t-name"><span>Wofür (optional)</span><input id="t-name" autocomplete="off" maxlength="60" enterkeyhint="done" placeholder="z. B. Nudeln"></label>
+      <div class="quick" role="group" aria-label="Sofort starten">${QUICK.map(m => `<button type="button" class="chip" data-minutes="${m}">${m} Min.</button>`).join('')}</div>
+      <div class="own"><label class="f" for="t-hours"><span>Std.</span><input id="t-hours" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="0"></label><label class="f" for="t-minutes"><span>Min.</span><input id="t-minutes" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="0"></label><button class="btn main">Starten</button></div>
+    </form>
+    <div id="running"></div></main>`);
   $('#cancel').onclick = () => goBack('mehr');
+  const begin = minutes => {
+    const h = Math.floor(minutes / 60), m = minutes % 60;
+    startTimer(minutes * 60, $('#t-name').value.trim() || `Timer ${[h && `${h} Std.`, m && `${m} Min.`].filter(Boolean).join(' ')}`);
+    document.activeElement?.blur();
+    $('#newtimer').reset();
+  };
+  $$('[data-minutes]').forEach(b => b.onclick = () => begin(Number(b.dataset.minutes)));
+  $('#newtimer').onsubmit = e => {
+    e.preventDefault();
+    const [hours, minutes] = ['#t-hours', '#t-minutes'].map(q => { const v = $(q).value.trim(); return /^\d*$/.test(v) ? Number(v) : NaN; });
+    const all = hours * 60 + minutes;
+    if (!(all > 0)) { toast('Trag Stunden oder Minuten als ganze Zahl ein.'); return; }
+    if (all > 7 * 1440) { toast('Ein Timer läuft höchstens sieben Tage.'); return; }
+    begin(all);
+  };
   paintRunning(); loadTimers();
 }
 
