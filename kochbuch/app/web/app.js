@@ -210,13 +210,38 @@ const factorOf = r => (servings.get(r.id) || r.servings) / r.servings;
 const plain = s => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const FILLER = /^(frisch|gross|klein|reif|weich|fein|gehackt|gerieben|gemahlen|gemischt|sauerlich|trocken|und|oder|zum|fur|nach|etwas|bio|tiefgekuhlt)/;
 const LATER = /^wasser \(zum anrühren\)/i;
-function neededFor(step, items) {
+// Steht eine Zutat zweimal in der Liste, etwa 600 ml Wasser für den Reis und 150 ml für die Soße, entscheidet die Menge im Schritt.
+const twinKey = it => plain(it.name).split(/[,(]| fur | zum | zur /)[0].trim();
+const SMALL = { kg: ['g', 1000], Gramm: ['g', 1], l: ['ml', 1000], Liter: ['ml', 1000], dl: ['ml', 100], cl: ['ml', 10] };
+const inSmall = it => { const [unit, n] = SMALL[it.unit] || [it.unit, 1]; return [it.a * n, Object.keys(PLURAL).find(k => PLURAL[k] === unit) || unit]; };
+const AMOUNT = new RegExp(`(^|[^\\d.,/])${NUM}`, 'g');
+function namedIn(step, twins) {
+  const found = [...step.matchAll(AMOUNT)].map(m => parseIngredients(step.slice(m.index + m[1].length).split(/,\s|[;:]|\.\s|\sund\s|\n/)[0])[0]).filter(x => x?.a != null);
+  return twins.filter(it => it.a != null && found.some(x => {
+    const [a, unit] = inSmall(it), [b, other] = inSmall(x);
+    return Math.abs(a - b) < .01 && unit === other && plain(x.name).includes(twinKey(it));
+  }));
+}
+function neededFor(step, items, steps = [step]) {
+  const all = matching(step, items);
+  return all.filter(it => {
+    const twins = items.filter(x => x.name && twinKey(x) === twinKey(it));
+    if (twins.length < 2) return true;
+    const named = namedIn(step, twins);
+    if (named.length) return named.includes(it);
+    // Nennt der Schritt keine Menge, bleibt, was kein anderer Schritt mit Menge nennt.
+    const taken = steps.filter(s => s !== step).flatMap(s => namedIn(s, twins));
+    return !taken.includes(it) || twins.every(x => taken.includes(x));
+  });
+}
+function matching(step, items) {
   const wordsIn = plain(step).split(/[^a-z0-9]+/);
   // Bei der Autolyse gibt es zweimal Wasser. Jeder Schritt zeigt nur das, was er braucht.
   const later = /anrühren/i.test(step), both = later && /übrigen Wasser/i.test(step), split = !both && items.some(it => LATER.test(it.name));
   return items.filter(it => it.name && !(split && /^wasser/i.test(it.name) && LATER.test(it.name) !== later) && plain(it.name).split(/[,(]/)[0].split(/[^a-z0-9]+/).some(w => {
     if (FILLER.test(w)) return false;
     if (/^ei(er)?$/.test(w)) return wordsIn.some(x => /^ei(er|ern)?$/.test(x));
+    if (/(^|[^h])ol$/.test(w) && wordsIn.includes('ol')) return true;   // „Öl“ im Schritt meint auch Olivenöl
     const stem = w.replace(/(en|n|e)$/, '');
     return stem.length >= 3 && wordsIn.some(x => (x.startsWith(stem) && x.length - stem.length <= 3) || (x.length >= 4 && w.endsWith(x)));
   }));
@@ -1442,7 +1467,7 @@ function cook(r) {
     <div class="slides" tabindex="0" aria-label="Schritte">
       ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul>${weighButton(items, factor, -1)}</div></section>` : ''}
       ${steps.map((s, i) => {
-        const need = neededFor(s, items);
+        const need = neededFor(s, items, steps);
         return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>${weighButton(need, factor, i)}` : ''}</div></section>`;
       }).join('')}
     </div>
@@ -1458,7 +1483,7 @@ function cook(r) {
   const to = (n, smooth = true) => { at = Math.min(pages - 1, Math.max(0, n)); paint(); box.scrollTo({ left: at * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' }); };
   let settle;
   box.onscroll = () => { clearTimeout(settle); settle = setTimeout(() => { if (!box.isConnected) return; const n = Math.round(box.scrollLeft / box.clientWidth); if (n !== at) { at = n; paint(); } }, 90); };
-  $$('[data-weigh]').forEach(b => b.onclick = () => weigh(r, items, b.dataset.weigh < 0 ? items : neededFor(steps[b.dataset.weigh], items), factor));
+  $$('[data-weigh]').forEach(b => b.onclick = () => weigh(r, items, b.dataset.weigh < 0 ? items : neededFor(steps[b.dataset.weigh], items, steps), factor));
   const leave = () => goBack(`r-${r.id}`);
   $('#quit').onclick = leave;
   $('#prev').onclick = () => to(at - 1);
