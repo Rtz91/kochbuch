@@ -116,6 +116,10 @@ Unter **Woche** verteilst du Gerichte auf Tage. **Einkaufsliste daraus machen** 
 
 Unter **Mehr > Aussehen** wählst du **Automatisch**, **Hell** oder **Dunkel**. Die Wahl gilt nur auf dem Gerät, auf dem du sie triffst.
 
+### Reiter anordnen und ausblenden
+
+Unter **Mehr > Reiter unten** bringst du die Reiter mit den Pfeilen in deine Reihenfolge und blendest mit dem Haken aus, was du nicht brauchst. Ausgeblendete Bereiche stehen oben unter **Mehr** und lassen sich dort weiter öffnen. **Mehr** selbst bleibt immer sichtbar. Beim Öffnen startet das Kochbuch weiter mit den Rezepten. Die Einstellung gilt nur auf dem Gerät, auf dem du sie triffst.
+
 ## Papierkorb
 
 Gelöschte Rezepte liegen 30 Tage unter **Mehr > Papierkorb**.

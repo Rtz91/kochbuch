@@ -31,6 +31,7 @@ Object.assign(ICONS, {
   star: 'M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z',
   trash: 'M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 11v5.500M14 11v5.500',
   spark: 'M10.500 5l1.900 5.100 5.100 1.900-5.100 1.900-1.900 5.100-1.900-5.100L3.500 12l5.100-1.900zM18.500 3.500v5M16 6h5M18.500 16.500v4M16.500 18.500h4',
+  up: 'M6 14.500l6-6 6 6', down: 'M6 9.500l6 6 6-6',
   lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 017 0v3',
   save: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
 });
@@ -363,7 +364,19 @@ const TABS = [['', 'book', 'Rezepte'], ['pizzen', 'pizza', 'Pizza'], ['woche', '
 const bar = document.createElement('nav');
 bar.className = 'tabs';
 bar.setAttribute('aria-label', 'Bereiche');
-bar.innerHTML = TABS.map(([h, i, n]) => `<a href="#${h}">${icon(i)}<span>${n}</span></a>`).join('');
+// Reihenfolge und Auswahl gelten je Gerät. „Mehr“ steht immer rechts, sonst käme niemand mehr an die Einstellung.
+const MORE = TABS.at(-1);
+function tabOrder() {
+  const saved = store.get('tabs') || {}, known = TABS.slice(0, -1);
+  const order = (saved.order || []).map(h => known.find(t => t[0] === h)).filter(Boolean);
+  return [...new Set([...order, ...known])].map(t => ({ tab: t, on: !(saved.off || []).includes(t[0]) }));
+}
+const saveTabs = list => { store.set('tabs', { order: list.map(t => t.tab[0]), off: list.filter(t => !t.on).map(t => t.tab[0]) }); drawTabs(); };
+function drawTabs() {
+  const list = [...tabOrder().filter(t => t.on).map(t => t.tab), MORE];
+  bar.innerHTML = list.map(([h, i, n]) => `<a href="#${h}">${icon(i)}<span>${n}</span></a>`).join('');
+}
+drawTabs();
 bar.hidden = true;
 app.after(bar);
 // Die Timerzeile liegt direkt auf der Leiste und braucht deren echte Höhe.
@@ -372,7 +385,10 @@ new ResizeObserver(() => { const { height } = bar.getBoundingClientRect(); if (h
 new ResizeObserver(([{ target }]) => document.documentElement.style.setProperty('--timers', `${target.getBoundingClientRect().height}px`)).observe($('#timers'));
 function markTab(hash, shown) {
   bar.hidden = !shown;
-  $$('a', bar).forEach((a, i) => { if (TABS[i][0] === hash.split('-')[0]) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const links = $$('a', bar), here = `#${hash.split('-')[0]}`;
+  // Ausgeblendete Bereiche erreicht man über „Mehr“, also leuchtet dort „Mehr“.
+  const now = links.find(a => a.getAttribute('href') === here) || links.at(-1);
+  links.forEach(a => { if (a === now) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
 }
 
 // Schon geladene Fotos wandern in die neue Ansicht, statt noch einmal aufgebaut zu werden.
@@ -1339,11 +1355,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
 const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
-  mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
+  mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu"><div id="hiddentabs"></div>
       <a href="#timer">${icon('clock')}<span><b>Timer</b><small>Timer starten, alle laufenden sehen und beenden</small></span></a>
       <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a>
       ${api.https ? `<a href="#https">${icon('lock')}<span><b>Sichere Verbindung</b><small>${location.protocol === 'https:' ? 'HTTPS ist an' : 'HTTPS im Heimnetz einrichten'}</small></span></a>` : ''}</nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
+      <section class="tip plainbox" id="tabset"></section>
       <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
@@ -1351,12 +1368,38 @@ async function more() {
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  pickList(); pickPhone(); pickClimate(); pickScale();
+  paintTabs(); pickList(); pickPhone(); pickClimate(); pickScale();
   if (!api.access) return;
   if (access) paintHouse(access);
   const before = JSON.stringify(access);
   try { access = await api.access(); } catch (err) { toast(err.message); return; }
   if (JSON.stringify(access) !== before) paintHouse(access);
+}
+function paintTabs(focus) {
+  const list = tabOrder(), hint = { '': 'Alle Rezepte und die Suche', pizzen: 'Pizzarezepte und Teigrechner', woche: 'Wochenplan', ki: 'Rezepte nach Wunsch', einkauf: 'Einkaufsliste' };
+  $('#hiddentabs').innerHTML = list.filter(t => !t.on).map(({ tab: [h, i, n] }) => `<a href="#${h}">${icon(i)}<span><b>${n}</b><small>${hint[h]}</small></span></a>`).join('');
+  $('#tabset').innerHTML = `<h2>Reiter unten</h2><ul class="order">${list.map(({ tab: [, , n], on }, i) => `<li><label><input type="checkbox" data-show="${i}" ${on ? 'checked' : ''}><span class="tickbox"></span><b>${n}</b></label>
+      <button class="btn" data-move="${i}" data-by="-1" aria-label="${n} nach vorn" ${i ? '' : 'disabled'}>${icon('up')}</button><button class="btn" data-move="${i}" data-by="1" aria-label="${n} nach hinten" ${i < list.length - 1 ? '' : 'disabled'}>${icon('down')}</button></li>`).join('')}</ul>
+    <p class="hint">Oben in der Liste heißt links in der Leiste. Was du ausblendest, findest du ganz oben auf dieser Seite. „Mehr“ bleibt immer da. Das gilt nur auf diesem Gerät.</p>
+    ${store.get('tabs') ? '<div class="acts"><button class="btn" id="tabreset">Zurücksetzen</button></div>' : ''}`;
+  // Oben kommt beim Ausblenden eine Zeile dazu. Die Liste soll dabei unter dem Finger stehen bleiben.
+  const redraw = next => {
+    const top = $('#tabset').getBoundingClientRect().top;
+    drawTabs(); markTab('mehr', true); paintTabs(next);
+    scrollBy({ top: $('#tabset').getBoundingClientRect().top - top, behavior: 'instant' });
+  };
+  $$('[data-show]').forEach(box => box.onchange = () => {
+    list[box.dataset.show].on = box.checked;
+    saveTabs(list); redraw(`[data-show="${box.dataset.show}"]`);
+  });
+  $$('[data-move]').forEach(b => b.onclick = () => {
+    const from = +b.dataset.move, to = from + +b.dataset.by;
+    [list[from], list[to]] = [list[to], list[from]];
+    saveTabs(list); redraw(`[data-move="${to}"][data-by="${b.dataset.by}"]`);
+  });
+  if ($('#tabreset')) $('#tabreset').onclick = () => { store.set('tabs', null); redraw('[data-show]'); };
+  const el = focus && $(focus);
+  if (el) (el.disabled ? $(`[data-move="${el.dataset.move}"]:enabled`) : el).focus({ preventScroll: true });
 }
 function paintHouse(a) {
   if (!$('#house')) return;
