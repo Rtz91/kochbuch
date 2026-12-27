@@ -59,13 +59,16 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 Schließt du die Kochansicht, merkt sich das Handy den Schritt und die Portionen. Auf der Übersicht, auf der Pizza-Seite und im Rezept steht dann **Weiter bei Schritt …**. War die Kochansicht noch offen, als du die App geschlossen hast, öffnet sie sich beim nächsten Start von selbst, bis zu 12 Stunden lang. Der Hinweis verschwindet nach dem letzten Schritt, mit dem Kreuz daneben oder nach vier Tagen.
 
+Solange die Kochansicht oder die Waage offen ist, bleibt das Display an. Über HTTPS erledigt das der Browser selbst, sonst läuft unsichtbar ein stummes Video mit. Nach dem Öffnen der App braucht das iPhone dafür einmal einen Fingertipp.
+
 ## Küchenwaage
 
 Eine Bluetooth-Waage zeigt beim Kochen live an, wie viel noch fehlt. Eingebunden wird sie in Home Assistant, das Kochbuch liest nur den Gewichtssensor. Damit geht jede Waage, die dort einen Sensor in g, kg, oz oder lb liefert.
 
 1. Waage in Home Assistant einrichten. Die HOTO Smart Kitchen Scale QWCFC001 liest ein M5Stack NanoC6 mit ESPHome aus, die Konfiguration dafür ist [waage.yaml](https://github.com/Rtz91/kochbuch/blob/main/esphome/waage.yaml). Ohne NanoC6 gibt es eine [Erweiterung über HACS](https://github.com/osnwt/ha-hoto-scale-integration), sie kommt nicht von uns.
 2. Im Kochbuch unter **Mehr > Küchenwaage** den Sensor wählen.
-3. Beim Kochen unter den Zutaten auf **Abwiegen** tippen. Vorher die Schüssel auf die Waage stellen, sonst danach **Auf null** tippen.
+3. Die **Waage** oben auf der Startseite zeigt das Gewicht groß an. **Auf null** zieht die Schüssel ab, mit einem Zielgewicht siehst du, wie viel noch fehlt.
+4. Beim Kochen unter den Zutaten auf **Abwiegen** tippen. Vorher die Schüssel auf die Waage stellen, sonst danach **Auf null** tippen.
 
 **Nächste Zutat** zählt wieder ab null, die Schüssel kann also stehen bleiben. Milliliter wiegt das Kochbuch nur bei Wasser, Milch, Sahne und Brühe, dort entspricht 1 ml etwa 1 g.
 

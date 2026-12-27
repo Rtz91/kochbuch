@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizzen Pizza-Seite, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #waage Küchenwaage, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,7 +23,7 @@ const ICONS = {
   camera: 'M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 10a3.500 3.500 0 100 7 3.500 3.500 0 000-7z',
 };
 Object.assign(ICONS, {
-  scale: 'M5 8.500h14l1.500 11h-17zM8 8.500V6h8v2.500M12 16.500l2.200-3.200M8.500 16.500a3.500 3.500 0 017 0',
+  scale: 'M4 4.500h16M12 4.500V8M6.500 8h11L20 20H4zM12 17.200a3.200 3.200 0 100-6.400 3.200 3.200 0 000 6.400zM12 14l1-1',
   book: 'M5 4.500h11a3 3 0 013 3V20H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11',
   week: 'M5 6h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1zM4 10.500h16M8.500 3.500V7M15.500 3.500V7',
   cart: 'M3 4h2.500l2.200 11h10.300L20.500 7.500H6.200M9 19.500h.01M17 19.500h.01',
@@ -371,7 +371,7 @@ function home() {
   if (!filters.includes(view.filter)) view.filter = 'Alle';
   mount(`
     <header class="top"><div>
-      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><button class="round" id="dice" aria-label="Zufälliges Rezept vorschlagen" title="Überrasch mich">${icon('dice')}</button></div>
+      <div class="bar"><h1>Kochbuch</h1><i class="gap"></i><a class="round" href="#timer" aria-label="Laufende Timer" title="Laufende Timer">${icon('clock')}</a><a class="round" href="#waage" aria-label="Küchenwaage" title="Küchenwaage">${icon('scale')}</a></div>
       <div class="search">${icon('search')}<input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Rezept oder Zutat suchen" aria-label="Rezept oder Zutat suchen" value="${esc(view.query)}"></div>
     </div></header>
     <main>
@@ -382,11 +382,6 @@ function home() {
   results();
   wireCooking();
   $('#q').oninput = e => { view.query = e.target.value; results(); };
-  $('#dice').onclick = () => {
-    const pool = matches();
-    if (pool.length) go(`r-${pool[Math.floor(Math.random() * pool.length)].id}`);
-    else toast('Hier ist gerade kein Rezept zum Würfeln.');
-  };
   $$('[data-filter]').forEach(b => b.onclick = () => {
     view.filter = b.dataset.filter;
     $$('[data-filter]').forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -1097,7 +1092,7 @@ function paintScale() {
   if (!$('#scale')) return;
   const { sensors, chosen } = scale, gone = chosen && !sensors.some(s => s.id === chosen);
   $('#scale').innerHTML = `<section class="tip plainbox"><h2>Küchenwaage</h2>${sensors.length || gone ? `<label class="f" for="f-scale"><span>Waage aus Home Assistant</span><select id="f-scale"><option value="">Keine</option>${gone ? `<option value="${esc(chosen)}" selected>${esc(chosen)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === chosen ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-    <p class="hint">Beim Kochen steht dann unter den Zutaten „Abwiegen“. Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keine Waage. Sobald dort eine eingerichtet ist, wählst du sie hier aus.</p>'}</section>`;
+    <p class="hint">Das Gewicht siehst du über die Waage oben auf der Startseite. Beim Kochen steht unter den Zutaten „Abwiegen“. Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keine Waage. Sobald dort eine eingerichtet ist, wählst du sie hier aus.</p>'}</section>`;
   if ($('#f-scale')) $('#f-scale').onchange = async e => {
     const id = e.target.value;
     try {
@@ -1168,6 +1163,64 @@ function weigh(r, items, list, factor) {
     paint();
     setTimeout(read);
   });
+}
+
+/* Die Waage als eigene Ansicht. bowl merkt sich über die Ansicht hinaus, was nicht zählt: Schüssel und alles davor. */
+const bowl = { zero: 0, seen: 0, goal: 0 };
+const signed = n => `${n < 0 ? '−' : ''}${grammage(Math.abs(n))}`;
+const TURN = 1000;                   // ohne Zielgewicht läuft der Ring je Kilo einmal herum
+async function scalePage() {
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Waage</h1></div></header><main class="edit" id="balance"></main>`);
+  $('#cancel').onclick = () => goBack('');
+  const box = $('#balance');
+  if (!scale) await loadScale();
+  if (!box.isConnected) return;
+  if (!scale?.chosen) {
+    box.innerHTML = `<section class="tip plainbox noscale">${icon('scale')}<h2>Noch keine Waage gewählt</h2><p>Sobald deine Waage in Home Assistant eingerichtet ist, wählst du sie unter „Mehr“ aus.</p><a class="btn main" href="#mehr">Waage wählen</a></section>`;
+    return;
+  }
+  const ticks = Array.from({ length: 40 }, (_, i) => `<line x1="100" y1="${i % 10 ? 20 : 18}" x2="100" y2="${i % 10 ? 24 : 28}" transform="rotate(${i * 9} 100 100)"/>`).join('');
+  box.innerHTML = `<div class="dial" data-state="wait"><svg viewBox="0 0 200 200" aria-hidden="true"><g>${ticks}</g><circle cx="100" cy="100" r="92"/><circle id="s-ring" cx="100" cy="100" r="92" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 100 100)"/></svg><div><small id="s-top"></small><output id="s-now"></output><small id="s-sum"></small></div></div>
+    <p class="hint" id="s-hint" role="status"></p>
+    <button class="btn main wide" id="s-zero">Auf null</button>
+    <label class="f" for="s-goal"><span>Zielgewicht in Gramm (optional)</span><input id="s-goal" inputmode="decimal" autocomplete="off" placeholder="z. B. 500" value="${bowl.goal ? String(bowl.goal).replace('.', ',') : ''}"></label>`;
+  let raw = null, live = false, problem = '';
+  const paint = () => {
+    const net = live ? Math.round((raw - bowl.zero) * 10) / 10 : 0, left = bowl.goal - net;
+    const slack = Math.max(.2, Math.min(5, bowl.goal * .01));
+    const state = !live ? 'wait' : !bowl.goal ? '' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
+    const share = bowl.goal ? net / bowl.goal : net % TURN / TURN;
+    $('.dial', box).dataset.state = state;
+    $('#s-now').textContent = live ? signed(net) : '– g';
+    $('#s-top').textContent = !live || !bowl.goal ? '' : state === 'good' ? 'Passt' : left > 0 ? `Noch ${grammage(left)}` : `${grammage(-left)} zu viel`;
+    $('#s-sum').textContent = live && bowl.zero ? `Gesamt ${signed(raw)}` : '';
+    $('#s-hint').textContent = live ? '' : problem || 'Schalte die Waage ein. Bis sie verbunden ist, kann es eine halbe Minute dauern.';
+    $('#s-ring').setAttribute('stroke-dasharray', `${Math.min(100, Math.max(0, share * 100)).toFixed(1)} 100`);
+    $('#s-zero').disabled = !live;
+  };
+  const read = async () => {
+    if (!box.isConnected) return;
+    if (document.visibilityState === 'visible') {
+      try {
+        const now = await api.weight();
+        ({ live } = now); problem = '';
+        if (live) {
+          raw = now.grams;
+          // Nach einer längeren Pause war die Waage aus und fängt selbst wieder bei null an.
+          if (Date.now() - bowl.seen > 60e3) bowl.zero = 0;
+          bowl.seen = Date.now();
+        }
+      } catch (err) { live = false; problem = err.message; }
+      if (!box.isConnected) return;
+      paint();
+    }
+    setTimeout(read, live ? 400 : 1500);
+  };
+  $('#s-zero').onclick = () => { bowl.zero = raw; paint(); };
+  $('#s-goal').oninput = e => { const n = Number(e.target.value.trim().replace(',', '.')); bowl.goal = n > 0 && n < 1e5 ? n : 0; paint(); };
+  stayAwake(true);
+  paint();
+  read();
 }
 function paintPhones() {
   if (!$('#phones')) return;
@@ -1291,13 +1344,45 @@ app.addEventListener('change', e => {
 });
 
 /* ---------- Kochansicht ---------- */
-let wake = null;
+/* Display anlassen. Die Sperre des Browsers gibt es nur über HTTPS. Im Heimnetz läuft stattdessen ein schwarzes
+   Video mit stummer Tonspur. iOS lässt das Display nur an, wenn es Ton haben könnte und sich nicht über loop wiederholt. */
+const CLIP = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAbfbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAD6AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAox0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAA+gAAAAAAABAAAAAAIEbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAABAABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABr21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAW9zdGJsAAAAu3N0c2QAAAAAAAAAAQAAAKthdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAMWF2Y0MBQsAK/+EAGGdCwAqmERCbARAAAAMAEAAAAwBA8SJhGAEABmjIQg8sgAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAXAAAAFwAAAABhzdHRzAAAAAAAAAAEAAAAIAAAgAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAADRzdHN6AAAAAAAAAAAAAAAIAAAClAAAAAoAAAALAAAACwAAAAsAAAALAAAACwAAAAsAAAAwc3RjbwAAAAAAAAAIAAAHJAAACdgAAAoCAAAKLQAAClgAAAqDAAAKqgAACtUAAAN9dHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAgAAAAAAAA+gAAAAAAAAAAAAAAABAQAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAPoAAABAAAAQAAAAAC9W1kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAPoAAAP4AVcQAAAAAAC1oZGxyAAAAAAAAAABzb3VuAAAAAAAAAAAAAAAAU291bmRIYW5kbGVyAAAAAqBtaW5mAAAAEHNtaGQAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAmRzdGJsAAAAfnN0c2QAAAAAAAAAAQAAAG5tcDRhAAAAAAAAAAEAAAAAAAAAAAABABAAAAAAPoAAAAAAADZlc2RzAAAAAAOAgIAlAAIABICAgBdAFQAAAAAAH0AAAAIZBYCAgAUUCFblAAaAgIABAgAAABRidHJ0AAAAAAAAH0AAAAIZAAAAIHN0dHMAAAAAAAAAAgAAAD8AAAQAAAAAAQAAAgAAAABAc3RzYwAAAAAAAAAEAAAAAQAAAAEAAAABAAAAAgAAAAgAAAABAAAABwAAAAcAAAABAAAACAAAAAgAAAABAAABFHN0c3oAAAAAAAAAAAAAAEAAAAAVAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAANHN0Y28AAAAAAAAACQAABw8AAAm4AAAJ4gAACg0AAAo4AAAKYwAACo4AAAq1AAAK4AAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAABAAAAAAQAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjAuMTYuMTAxAAAACGZyZWUAAAP5bWRhdN4CAExhdmM2MC4zMS4xMDIAAjBADgAAAnIGBf//btxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjQgcjMxMDggMzFlMTlmOSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjMgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0wIHJlZj0xNiBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTMxIG1lPXVtaCBzdWJtZT0xMCBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTI0IGNocm9tYV9tZT0xIHRyZWxsaXM9MiA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTIgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49MiBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTYwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAABpliIICv///h6KAAKFvk5OTrrrrrrrrrrrrwAEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAABkGaHAV8IwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaKgFfCMABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwAAAAdBmjsBXwjAARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcAAAAHQZpJAFPCMAEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaWUBTwjABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaaYBTwjABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwAAAAdBmnnAS8IwARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAc=';
+let wake = null, awake = false, clip = null;
 async function stayAwake(on) {
+  awake = on;
+  if (!navigator.wakeLock) { if (on) playClip(); else stopClip(); return; }
   try {
-    if (on && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+    if (on && !wake) {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!awake || wake) { await lock.release(); return; }
+      wake = lock; lock.addEventListener('release', () => { if (wake === lock) wake = null; });
+    }
     if (!on && wake) await wake.release();
-  } catch { /* nur über HTTPS erlaubt */ }
+  } catch { /* zum Beispiel im Stromsparmodus */ }
 }
+function playClip() {
+  if (!clip) {
+    clip = document.createElement('video');
+    Object.assign(clip, { src: CLIP, className: 'clip', playsInline: true, disableRemotePlayback: true, tabIndex: -1 });
+    clip.setAttribute('aria-hidden', 'true');
+    clip.addEventListener('timeupdate', () => { if (clip.currentTime > 2) clip.currentTime = 0; });
+    clip.addEventListener('ended', () => { if (awake) playClip(); });
+  }
+  if (!clip.isConnected) document.body.append(clip);
+  if (!clip.paused) return;
+  // ambient mischt sich unter laufende Musik, statt sie anzuhalten. Wo es das nicht gibt, bleibt das Video stumm.
+  if (navigator.audioSession) navigator.audioSession.type = 'ambient'; else clip.muted = true;
+  clip.play()?.catch(() => { /* der nächste Fingertipp startet es */ });
+}
+function stopClip() {
+  if (!clip?.isConnected) return;
+  clip.pause(); clip.remove();
+  if (navigator.audioSession) navigator.audioSession.type = 'auto';
+}
+// Ein Video mit Ton darf nur nach einem Fingertipp starten, deshalb schon beim Tippen auf „Kochen starten“.
+document.addEventListener('click', e => {
+  if (!navigator.wakeLock && (awake || e.target.closest?.('a[href*="#koch-"], a[href="#waage"]'))) playClip();
+}, true);
 
 /* Angefangenes Kochen. Je Rezept merkt sich das Gerät Schritt und Portionen, vier Tage lang, denn ein Teig geht
    gern über Nacht. open heißt: Die Kochansicht stand noch offen, als die App verschwand. */
@@ -2290,13 +2375,14 @@ function render() {
   else if (hash === 'mehr') more();
   else if (hash === 'papierkorb') bin();
   else if (hash === 'timer') timerPage();
+  else if (hash === 'waage') scalePage();
   else if (hash === 'neu') edit(null);
   else if (kind === 'edit') edit(r);
   else if (kind === 'koch' && stepsOf(r).length) cook(r);
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer', 'waage'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -2308,7 +2394,7 @@ addEventListener('popstate', moved);
 addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
-  if (location.hash.startsWith('#koch-')) { stayAwake(true); return; }
+  if (/^#(koch-|waage)/.test(location.hash)) { stayAwake(true); return; }
   if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;

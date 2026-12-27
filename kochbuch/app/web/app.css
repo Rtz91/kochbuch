@@ -329,3 +329,16 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .wbar{height:14px;border-radius:7px;background:var(--field);overflow:hidden;margin:18px 0 12px}.wbar i{display:block;height:100%;width:0;border-radius:7px;background:var(--herb);transition:width .25s}
 [data-state=good] .wbar i{background:var(--yolk)}[data-state=over] .wbar i{background:var(--bad,#b3261e)}[data-state=over] output{color:var(--bad,#b3261e)}
 .weighing .row{margin-top:10px}.weighing .link{margin-top:8px}
+.clip{position:fixed;left:0;bottom:0;width:64px;height:64px;opacity:.01;z-index:-1;pointer-events:none}
+/* Waage als eigene Ansicht */
+.dial{position:relative;width:min(100%,360px,56vh);aspect-ratio:1;margin:12px auto 0;display:grid;place-items:center;text-align:center}
+.dial svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--field);stroke-width:12}
+.dial g{stroke:var(--line);stroke-width:1.5;stroke-linecap:round}
+.dial #s-ring{stroke:var(--herb);transition:stroke-dasharray .3s}.dial:not([data-state=wait]) #s-ring:not([stroke-dasharray^="0.0 "]){stroke-linecap:round}
+.dial>div{position:relative;display:grid;justify-items:center;gap:4px}
+.dial output{font:750 clamp(42px,14vw,66px)/1.05 var(--head);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dial small{min-height:1.5em;font-size:17px;color:var(--soft);font-variant-numeric:tabular-nums}.dial #s-top{color:var(--ink);font-weight:650}
+.dial[data-state=wait] output{color:var(--soft)}
+.dial[data-state=good] #s-ring{stroke:var(--yolk)}.dial[data-state=over] #s-ring{stroke:var(--bad)}.dial[data-state=over] output,.dial[data-state=over] #s-top{color:var(--bad)}
+#s-hint{text-align:center;margin:16px 0}#s-hint:empty{margin:8px 0}#s-zero{margin-bottom:22px}
+.noscale{text-align:center;white-space:normal}.noscale svg{width:44px;height:44px;margin-bottom:10px}.noscale .btn{margin-top:16px}.noscale a.btn{color:var(--on-yolk)}
