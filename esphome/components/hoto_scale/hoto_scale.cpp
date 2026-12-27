@@ -24,6 +24,8 @@ static constexpr uint16_t AVDTP_UUID = 0x0019;
 static constexpr uint16_t SERVICE_CHANGED_UUID = 0x2A05;
 
 static constexpr uint16_t XIAOMI_SERVICE_UUID = 0xFE95;
+// Produktnummer der QWCFC001, https://home.miot-spec.com/p/hoto.k_scale.qwcfc
+static constexpr uint16_t PRODUCT_ID = 4480;
 
 static constexpr uint32_t ANSWER_TIMEOUT = 5000;
 static constexpr uint32_t PAIRING_ANSWER_TIMEOUT = 15000;
@@ -73,7 +75,7 @@ void HotoScale::pair() {
   this->show_status_("Sucht die Waage");
   ESP_LOGI(TAG, "Suche nach einer Waage zum Koppeln");
   this->set_timeout("candidate", CANDIDATE_TIMEOUT, [this]() {
-    // Kein Gerät nennt sich HOTO: Nur ein einziges, noch freies Xiaomi-Gerät ist eindeutig genug.
+    // Kein Gerät gibt sich als HOTO-Waage zu erkennen: Nur ein einziges, noch freies Xiaomi-Gerät ist eindeutig genug.
     if (this->several_candidates_) {
       this->stop_search_("Mehrere neue Xiaomi-Geräte in der Nähe");
     } else if (this->candidate_ != 0) {
@@ -103,13 +105,14 @@ bool HotoScale::parse_device(const esp32_ble_tracker::ESPBTDevice &device) {
   // MiBeacon: Kopf (LE16) mit Bit 8 für "schon gekoppelt", danach die Produktnummer (LE16)
   const bool beacon = data != nullptr && data->size() >= 4;
   const uint16_t head = beacon ? (*data)[0] | ((*data)[1] << 8) : 0;
+  const uint16_t product = beacon ? (*data)[2] | ((*data)[3] << 8) : 0;
   if (!named && !beacon)
     return false;
   const bool paired = (head & 0x0100) != 0;
   ESP_LOGI(TAG, "Gesehen: \"%s\", Produkt 0x%04x, Kopf 0x%04x, %d dBm", name.c_str(),
-           beacon ? (*data)[2] | ((*data)[3] << 8) : 0, head, device.get_rssi());
+           product, head, device.get_rssi());
   const uint64_t address = device.address_uint64();
-  if (named) {
+  if (named || product == PRODUCT_ID) {
     this->candidate_ = address;
     this->start_pairing_();
   } else if (!paired && this->candidate_ == 0) {
