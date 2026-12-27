@@ -12,7 +12,9 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
+import ssl
 import tempfile
 import threading
 import time
@@ -25,10 +27,11 @@ import importer
 import climate
 import phone
 import scale
+import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -836,6 +839,11 @@ class Handler(BaseHTTPRequestHandler):
                 pin, free = setting(con, "pin"), setting(con, "cloudflare")
             return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION, "cloudflare": bool(free),
                                     "open": not pin or self.inside() or self.has_key(pin)})
+        if path == "api/https":
+            return self.reply(200, {"able": secure.available(), "hosts": secure.state()[0]})
+        if path == "kochbuch.crt":   # öffentlich, damit ein neues Handy es vor der PIN laden kann
+            return self.reply(200, secure.root(), "application/x-x509-ca-cert",
+                              headers=[("Content-Disposition", 'attachment; filename="kochbuch.crt"')])
         if path == "api/timers":
             with session() as con:
                 waiting = setting(con, "timers") or []
@@ -956,6 +964,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.json()
                 stop_timer(tid)
                 self.reply(200, {"ok": True})
+            case ("PUT", "api", "https"):
+                raw = self.json()
+                self.reply(200, {"host": secure.enable(raw.get("host") if isinstance(raw, dict) else "")})
             case ("PUT", "api", "climate"):
                 raw = self.json()
                 wanted = text(raw.get("id") if isinstance(raw, dict) else "", 300)
@@ -1129,6 +1140,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "Nicht gefunden.")
 
 
+class Server(ThreadingHTTPServer):
+    """Nimmt auf demselben Port HTTP und HTTPS an. Eine verschlüsselte Verbindung beginnt immer mit dem Byte 0x16."""
+    daemon_threads = True
+
+    def finish_request(self, request, client_address):
+        request.settimeout(Handler.timeout)
+        try:
+            if request.recv(1, socket.MSG_PEEK) != b"\x16":
+                return super().finish_request(request, client_address)
+            context = secure.context()
+            if not context:
+                return None
+            with context.wrap_socket(request, server_side=True) as safe:
+                return super().finish_request(safe, client_address)
+        except (ssl.SSLError, TimeoutError, ConnectionError):
+            return None   # zum Beispiel ein Handy, das dem Zertifikat noch nicht vertraut
+
+
 if __name__ == "__main__":
     mimetypes.add_type("application/manifest+json", ".webmanifest")
     mimetypes.add_type("font/woff2", ".woff2")
@@ -1139,4 +1168,4 @@ if __name__ == "__main__":
     importer.tidy()
     threading.Thread(target=watch_timers, daemon=True).start()
     print(f"Kochbuch läuft auf Port {PORT}, Daten in {DATA}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    Server(("0.0.0.0", PORT), Handler).serve_forever()

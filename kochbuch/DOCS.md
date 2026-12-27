@@ -59,7 +59,13 @@ Dafür braucht es denselben KI-Dienst wie für Fotos und Text, hier reicht auch 
 
 Schließt du die Kochansicht, merkt sich das Handy den Schritt und die Portionen. Auf der Übersicht, auf der Pizza-Seite und im Rezept steht dann **Weiter bei Schritt …**. War die Kochansicht noch offen, als du die App geschlossen hast, öffnet sie sich beim nächsten Start von selbst, bis zu 12 Stunden lang. Der Hinweis verschwindet nach dem letzten Schritt, mit dem Kreuz daneben oder nach vier Tagen.
 
-Solange die Kochansicht oder die Waage offen ist, soll das Display anbleiben. Über HTTPS erledigt das der Browser selbst. Im Heimnetz ohne HTTPS läuft dafür unsichtbar ein schwarzes Bild ohne Ton mit, das das Gerät nicht verlässt. Geht das Display trotzdem aus, gibt es unter **Mehr > Display** einen anderen Weg, der auf dem iPhone aber die Musik anderer Apps anhält. Alternativ kann die App von Home Assistant auf dem iPhone das Display selbst anlassen: in ihren Einstellungen unter **Companion App** den Kiosk-Modus und dort **Keep screen on** einschalten ([Anleitung](https://companion.home-assistant.io/docs/integrations/ios-kiosk-mode)).
+Solange die Kochansicht oder die Waage offen ist, bleibt das Display an. Über HTTPS erledigt das der Browser selbst. Ohne HTTPS läuft dafür unsichtbar ein schwarzes Bild ohne Ton mit, das das Gerät nicht verlässt.
+
+## Sichere Verbindung (HTTPS)
+
+Unter **Mehr > Sichere Verbindung** richtest du HTTPS im Heimnetz ein, einmal je Handy. Das Kochbuch erstellt dafür ein eigenes Zertifikat. Du lädst es in Safari, installierst es in den iPhone-Einstellungen und schaltest es unter **Allgemein > Info > Zertifikatsvertrauenseinstellungen** ein ([Apple](https://support.apple.com/102390)). Danach legst du das Kochbuch unter der neuen Adresse, die mit `https://` beginnt, neu auf den Homescreen.
+
+Beide Adressen funktionieren weiter und nutzen denselben Port. Das Zertifikat gilt nur für Adressen im Heimnetz. Der Schlüssel liegt im Datenordner der App und damit auch in den Backups von Home Assistant, aber nicht in der Sicherung, die du im Kochbuch herunterlädst. Bekommt Home Assistant eine andere Adresse, öffne die Seite unter der neuen Adresse noch einmal, ein neues Zertifikat fürs Handy ist dafür nicht nötig.
 
 ## Küchenwaage
 

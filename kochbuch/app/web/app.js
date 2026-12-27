@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizzen Pizza-Seite, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #waage Küchenwaage, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #https sichere Verbindung, #waage Küchenwaage, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -103,6 +103,8 @@ const serverApi = {
   weight() { return this.call('GET', 'api/scale/now'); },
   climate() { return this.call('GET', 'api/climate'); },
   setClimate(id) { return this.call('PUT', 'api/climate', { id }); },
+  https() { return this.call('GET', 'api/https'); },
+  setHttps(host) { return this.call('PUT', 'api/https', { host }); },
   phones() { return this.call('GET', 'api/phones'); },
   phoneTest(phone, loud) { return this.call('POST', 'api/phones/test', { phone, loud }); },
   timers() { return this.call('GET', 'api/timers'); },
@@ -1287,14 +1289,61 @@ function paintPhones() {
   };
 }
 
+/* ---------- Sichere Verbindung ---------- */
+const onHome = () => Boolean(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+const inSidebar = () => location.pathname.includes('hassio_ingress');
+async function securePage() {
+  const page = html => {
+    mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Sichere Verbindung</h1></div></header><main class="edit" id="secure">${html}</main>`);
+    $('#cancel').onclick = () => goBack('mehr');
+  };
+  if (location.protocol === 'https:' && !inSidebar()) {
+    page(onHome() ? `<section class="tip plainbox"><h2>Alles fertig</h2><p>Dieses Kochbuch läuft verschlüsselt.${navigator.wakeLock ? ' Das Display bleibt beim Kochen über die offizielle Funktion des Browsers an.' : ''}</p></section>`
+      : `<section class="tip plainbox"><h2>Fast fertig</h2><p>Diese Seite ist schon verschlüsselt. Lege sie jetzt neu auf den Homescreen:</p><ol class="how"><li>Tippe in Safari auf <b>Teilen</b>.</li><li>Wähle <b>Zum Home-Bildschirm</b>.</li><li>Öffne das neue Symbol und lösche danach das alte.</li><li>Wähle im neuen Symbol unter <b>Mehr > Timer</b> dein Handy noch einmal aus. Die Einstellungen vom alten Symbol gelten dort nicht.</li></ol><p class="hint">Rezepte, Wochenplan und Einkaufsliste sind dieselben.</p></section>`);
+    return;
+  }
+  if (onHome() || inSidebar()) {
+    // In der Seitenleiste zeigt der Browser die Adresse von Home Assistant, die Website hat ihren eigenen Port.
+    const host = /^[\d.]+$|\.local$|^homeassistant$/.test(location.hostname) ? location.hostname : 'homeassistant.local';
+    page(`<section class="tip plainbox"><h2>Weiter in Safari</h2><p>Ein Zertifikat lässt sich auf dem iPhone nur in Safari laden. Öffne dort diese Adresse:</p><p class="address">${esc(inSidebar() ? `http://${host}:8099` : location.origin)}/#https</p><p class="hint">Halte die Adresse gedrückt, um sie zu kopieren.</p></section>`);
+    return;
+  }
+  page('<p class="hint">Einen Moment, das Zertifikat wird vorbereitet.</p>');
+  try { await api.setHttps(location.hostname); } catch (err) {
+    if ($('#secure')) page(`<section class="tip plainbox"><h2>Das hat nicht geklappt</h2><p>${esc(err.message)}</p></section>`);
+    return;
+  }
+  if (!$('#secure')) return;
+  const safe = `https://${location.host}`;
+  page(`<section class="tip plainbox"><h2>Auf diesem iPhone einrichten</h2><p>Das geht einmal je Handy und dauert ein paar Minuten.</p>
+      <ol class="how"><li><a href="kochbuch.crt">Zertifikat laden</a> und auf <b>Zulassen</b> tippen.</li>
+      <li>In den iPhone-Einstellungen oben auf <b>Profil geladen</b> tippen, dann auf <b>Installieren</b>. iOS warnt dabei, dass das Profil nicht überprüft ist. Es kommt von deinem eigenen Kochbuch.</li>
+      <li>In den Einstellungen <b>Allgemein > Info > Zertifikatsvertrauenseinstellungen</b> öffnen und <b>Kochbuch Heimnetz</b> einschalten.</li>
+      <li>Hierher zurückkommen.</li></ol>
+      <p id="trust" role="status"></p><div class="acts"><a class="btn main" id="go" href="${esc(safe)}/#https" hidden>Sicher öffnen</a><button class="btn" id="check">Prüfen</button></div>
+      <p class="hint">Das Zertifikat gilt nur für Adressen im Heimnetz. Der Schlüssel dazu bleibt auf eurem Home Assistant.</p></section>`);
+  const check = async asked => {
+    let ok = true;
+    // Der Browser verrät nur, ob die Verbindung klappt. Genau das ist hier die Frage.
+    try { await fetch(`${safe}/health`, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout?.(6000) }); } catch { ok = false; }
+    if (!$('#trust')) return;
+    $('#go').hidden = !ok; $('#check').hidden = ok;
+    $('#trust').textContent = ok ? 'Geschafft, dieses Handy vertraut dem Kochbuch.' : asked ? 'Noch nicht. Prüfe, ob der Schalter in Schritt 3 an ist.' : $('#trust').textContent;
+  };
+  $('#check').onclick = () => check(true);
+  securePage.check = check;
+  check(false);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('#trust')) securePage.check(false); });
+
 let access = null;                   // zuletzt bekannter Stand, damit die Seite sofort vollständig ist
 const THEMES = [['', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];   // beim Start gesetzt in index.html
 async function more() {
   mount(`<header class="top slim"><div><div class="bar"><h1>Mehr</h1></div></div></header><main class="page"><nav class="menu">
       <a href="#timer">${icon('clock')}<span><b>Timer</b><small>Timer starten, alle laufenden sehen und beenden</small></span></a>
-      <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a></nav>
+      <a href="#papierkorb">${icon('trash')}<span><b>Papierkorb</b><small>Gelöschte Rezepte zurückholen</small></span></a>
+      ${api.https ? `<a href="#https">${icon('lock')}<span><b>Sichere Verbindung</b><small>${location.protocol === 'https:' ? 'HTTPS ist an' : 'HTTPS im Heimnetz einrichten'}</small></span></a>` : ''}</nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
-      ${navigator.wakeLock ? '' : `<section class="tip plainbox"><h2>Display</h2><p>Beim Kochen und Wiegen soll das Display von selbst anbleiben. Geht es bei dir trotzdem aus, nimm den anderen Weg.</p><div class="acts"><button class="chip" id="display" aria-pressed="${Boolean(store.get('display'))}">Anderer Weg</button></div><p class="hint">Gilt nur auf diesem Gerät. Auf dem iPhone hält der andere Weg deine Musik an.</p></section>`}
       <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
@@ -1302,11 +1351,6 @@ async function more() {
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  if ($('#display')) $('#display').onclick = e => {
-    const on = !store.get('display');
-    store.set('display', on || null);
-    e.currentTarget.setAttribute('aria-pressed', on);
-  };
   pickList(); pickPhone(); pickClimate(); pickScale();
   if (!api.access) return;
   if (access) paintHouse(access);
@@ -1392,22 +1436,16 @@ app.addEventListener('change', e => {
 });
 
 /* ---------- Kochansicht ---------- */
-/* Display anlassen. Die Sperre des Browsers gibt es nur über HTTPS. Im Heimnetz schickt sich das Kochbuch
-   stattdessen selbst ein schwarzes Bild, wie bei einem Videoanruf ohne Ton. Dafür soll iOS das Display anlassen, und
-   ohne Tonspur bleibt die Musik anderer Apps in Ruhe. Auf dem Gerät bestätigt ist das noch nicht, deshalb gibt es
-   unter „Mehr“ weiter das Video mit stummer Tonspur. Es hält auf dem iPhone aber die Musik an. iOS lässt das Display nur an, wenn es Ton haben könnte und sich nicht über loop wiederholt. */
-const CLIP = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAbfbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAD6AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwAAAox0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAABAAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAA+gAAAAAAABAAAAAAIEbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAABAABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABr21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAW9zdGJsAAAAu3N0c2QAAAAAAAAAAQAAAKthdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAQABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAAMWF2Y0MBQsAK/+EAGGdCwAqmERCbARAAAAMAEAAAAwBA8SJhGAEABmjIQg8sgAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAAXAAAAFwAAAABhzdHRzAAAAAAAAAAEAAAAIAAAgAAAAABRzdHNzAAAAAAAAAAEAAAABAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAADRzdHN6AAAAAAAAAAAAAAAIAAAClAAAAAoAAAALAAAACwAAAAsAAAALAAAACwAAAAsAAAAwc3RjbwAAAAAAAAAIAAAHJAAACdgAAAoCAAAKLQAAClgAAAqDAAAKqgAACtUAAAN9dHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAgAAAAAAAA+gAAAAAAAAAAAAAAABAQAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAPoAAABAAAAQAAAAAC9W1kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAPoAAAP4AVcQAAAAAAC1oZGxyAAAAAAAAAABzb3VuAAAAAAAAAAAAAAAAU291bmRIYW5kbGVyAAAAAqBtaW5mAAAAEHNtaGQAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAmRzdGJsAAAAfnN0c2QAAAAAAAAAAQAAAG5tcDRhAAAAAAAAAAEAAAAAAAAAAAABABAAAAAAPoAAAAAAADZlc2RzAAAAAAOAgIAlAAIABICAgBdAFQAAAAAAH0AAAAIZBYCAgAUUCFblAAaAgIABAgAAABRidHJ0AAAAAAAAH0AAAAIZAAAAIHN0dHMAAAAAAAAAAgAAAD8AAAQAAAAAAQAAAgAAAABAc3RzYwAAAAAAAAAEAAAAAQAAAAEAAAABAAAAAgAAAAgAAAABAAAABwAAAAcAAAABAAAACAAAAAgAAAABAAABFHN0c3oAAAAAAAAAAAAAAEAAAAAVAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAABAAAAAQAAAAEAAAANHN0Y28AAAAAAAAACQAABw8AAAm4AAAJ4gAACg0AAAo4AAAKYwAACo4AAAq1AAAK4AAAABpzZ3BkAQAAAHJvbGwAAAACAAAAAf//AAAAHHNiZ3AAAAAAcm9sbAAAAAEAAABAAAAAAQAAAGJ1ZHRhAAAAWm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAALWlsc3QAAAAlqXRvbwAAAB1kYXRhAAAAAQAAAABMYXZmNjAuMTYuMTAxAAAACGZyZWUAAAP5bWRhdN4CAExhdmM2MC4zMS4xMDIAAjBADgAAAnIGBf//btxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjQgcjMxMDggMzFlMTlmOSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjMgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0wIHJlZj0xNiBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTMxIG1lPXVtaCBzdWJtZT0xMCBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTI0IGNocm9tYV9tZT0xIHRyZWxsaXM9MiA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTIgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49MiBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTYwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAABpliIICv///h6KAAKFvk5OTrrrrrrrrrrrrwAEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAABkGaHAV8IwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaKgFfCMABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwAAAAdBmjsBXwjAARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcAAAAHQZpJAFPCMAEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaWUBTwjABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHAAAAB0GaaYBTwjABGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwAAAAdBmnnAS8IwARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAc=';
-let wake = null, awake = false, clip = null;
-const byClip = () => !navigator.wakeLock && Boolean(store.get('display'));
+/* Display anlassen. Die Sperre des Browsers gibt es nur über HTTPS. Ohne HTTPS schickt sich das Kochbuch selbst ein
+   schwarzes Bild, wie bei einem Videoanruf ohne Ton. Dafür lässt iOS das Display an (auf dem iPhone bestätigt), und
+   ohne Tonspur läuft die Musik anderer Apps weiter. Ein Video mit stummer Tonspur hält sie dagegen an. */
+let wake = null, awake = false;
 // ambient mischt die Töne vom Kochbuch unter laufende Musik, statt sie anzuhalten.
 if (navigator.audioSession) navigator.audioSession.type = 'ambient';
 async function stayAwake(on) {
   awake = on;
-  if (!navigator.wakeLock) {
-    if (on && byClip()) playClip(); else stopClip();
-    if (on && !byClip()) startCall(); else stopCall();
-    return;
-  }
+  if (!on) stopCall();
+  if (!navigator.wakeLock) { if (on) startCall(); return; }
   try {
     if (on && !wake) {
       const lock = await navigator.wakeLock.request('screen');
@@ -1415,7 +1453,7 @@ async function stayAwake(on) {
       wake = lock; lock.addEventListener('release', () => { if (wake === lock) wake = null; });
     }
     if (!on && wake) await wake.release();
-  } catch { /* zum Beispiel im Stromsparmodus */ }
+  } catch { if (awake && !wake) startCall(); }   // zum Beispiel iOS vor 18.4 auf dem Homescreen
 }
 let call = null;
 async function startCall() {
@@ -1456,28 +1494,7 @@ function stopCall() {
   near.close(); far.close();
   video.srcObject = null; video.remove();
 }
-function playClip() {
-  if (!clip) {
-    clip = document.createElement('video');
-    Object.assign(clip, { src: CLIP, className: 'clip', playsInline: true, disableRemotePlayback: true, tabIndex: -1 });
-    clip.setAttribute('aria-hidden', 'true');
-    clip.addEventListener('timeupdate', () => { if (clip.currentTime > 2) clip.currentTime = 0; });
-    clip.addEventListener('ended', () => { if (awake) playClip(); });
-  }
-  if (!clip.isConnected) document.body.append(clip);
-  if (!clip.paused) return;
-  if (!navigator.audioSession) clip.muted = true;
-  clip.play()?.catch(() => { /* der nächste Fingertipp startet es */ });
-}
-function stopClip() {
-  if (!clip?.isConnected) return;
-  clip.pause(); clip.remove();
-}
-// Ein Video mit Ton darf nur nach einem Fingertipp starten, deshalb schon beim Tippen auf „Kochen starten“.
-document.addEventListener('click', e => {
-  if (call) startCall();
-  if (byClip() && (awake || e.target.closest?.('a[href*="#koch-"], a[href="#waage"]'))) playClip();
-}, true);
+document.addEventListener('click', () => { if (call) startCall(); }, true);
 
 /* Angefangenes Kochen. Je Rezept merkt sich das Gerät Schritt und Portionen, vier Tage lang, denn ein Teig geht
    gern über Nacht. open heißt: Die Kochansicht stand noch offen, als die App verschwand. */
@@ -2494,6 +2511,7 @@ function render() {
   else if (hash === 'mehr') more();
   else if (hash === 'papierkorb') bin();
   else if (hash === 'timer') timerPage();
+  else if (hash === 'https' && api.https) securePage();
   else if (hash === 'waage') scalePage();
   else if (hash === 'neu') edit(null);
   else if (kind === 'edit') edit(r);
@@ -2501,7 +2519,7 @@ function render() {
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer', 'waage'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer', 'waage', 'https'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -2514,7 +2532,7 @@ addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (/^#(koch-|waage)/.test(location.hash)) { stayAwake(true); return; }
-  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer)/.test(location.hash) || $('#ask').open) return;
+  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer|https)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
   await refresh();
