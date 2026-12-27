@@ -235,6 +235,7 @@ function neededIn(steps, items) {
     });
     // Ohne so einen Schritt steht eine doppelte Zutat lieber einmal zu viel da als gar nicht.
     steps.forEach((s, i) => { if (at < 0 ? matching(s, items).includes(it) : i === at) out[i] = items.filter(x => x === it || out[i].includes(x)); });
+    if (at >= 0 && !/wasser/i.test(steps[at])) out[at].missing = it;   // der Text sagt nicht, dass es hineinkommt
   }
   return out;
 }
@@ -1484,7 +1485,7 @@ function cook(r) {
       ${items.length ? `<section><div><h2>Bereitlegen für ${servings.get(r.id) || r.servings} ${esc(r.unit)}</h2><ul class="ing">${ingredientList(r, items, factor)}</ul>${weighButton(items, factor, -1)}</div></section>` : ''}
       ${steps.map((s, i) => {
         const need = needs[i];
-        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>${weighButton(need, factor, i)}` : ''}</div></section>`;
+        return `<section><div><h2>Schritt ${i + 1} von ${steps.length}</h2><p class="say${s.length > 130 ? ' long' : ''}">${withTimers(s, `Schritt ${i + 1}`, r.title)}</p>${need.missing ? `<p class="missing"><b>${esc([amount(need.missing, factor), need.missing.name].filter(Boolean).join(' '))} dazugeben.</b> Das fehlt im Rezepttext.</p>` : ''}${need.length ? `<ul class="need" aria-label="Zutaten für diesen Schritt">${need.map(n => `<li><b>${esc(amount(n, factor))}</b> ${esc(n.name)}</li>`).join('')}</ul>${weighButton(need, factor, i)}` : ''}</div></section>`;
       }).join('')}
     </div>
     <footer><button class="btn" id="prev">Zurück</button><button class="btn main" id="next"></button></footer></div>`);
