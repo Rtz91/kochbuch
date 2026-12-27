@@ -63,7 +63,7 @@ Schließt du die Kochansicht, merkt sich das Handy den Schritt und die Portionen
 
 Eine Bluetooth-Waage zeigt beim Kochen live an, wie viel noch fehlt. Eingebunden wird sie in Home Assistant, das Kochbuch liest nur den Gewichtssensor. Damit geht jede Waage, die dort einen Sensor in g, kg, oz oder lb liefert.
 
-1. Waage in Home Assistant einrichten. Für die HOTO Smart Kitchen Scale QWCFC001 gibt es eine [Erweiterung über HACS](https://github.com/osnwt/ha-hoto-scale-integration), sie kommt nicht von uns.
+1. Waage in Home Assistant einrichten. Die HOTO Smart Kitchen Scale QWCFC001 liest ein M5Stack NanoC6 mit ESPHome aus, die Konfiguration dafür ist [waage.yaml](https://github.com/Rtz91/kochbuch/blob/main/esphome/waage.yaml). Ohne NanoC6 gibt es eine [Erweiterung über HACS](https://github.com/osnwt/ha-hoto-scale-integration), sie kommt nicht von uns.
 2. Im Kochbuch unter **Mehr > Küchenwaage** den Sensor wählen.
 3. Beim Kochen unter den Zutaten auf **Abwiegen** tippen. Vorher die Schüssel auf die Waage stellen, sonst danach **Auf null** tippen.
 
