@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -750,8 +750,13 @@ def ring_island(timer, stopped):
 
 
 def quiet(phone_id):
-    """Das Kochbuch ist auf diesem Handy offen, dort muss nichts mehr klingeln."""
+    """Das Kochbuch ist auf diesem Handy offen, dort muss nichts mehr klingeln.
+
+    Ohne Angabe nur, wenn gerade ein einziges Handy klingelt. Sonst ginge der Timer eines anderen mit aus."""
     with timer_wake:
+        names = {name for name, _ in ringing.values()}
+        if not phone_id and len(names) == 1:
+            phone_id = names.pop()
         for name, stopped in ringing.values():
             if name == phone_id:
                 stopped.set()

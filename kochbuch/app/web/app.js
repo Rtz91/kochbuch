@@ -1375,7 +1375,7 @@ function paintPhones() {
   const mine = store.get('handy') || {};
   const known = phones.some(p => p.id === mine.id);
   $('#phones').innerHTML = `<section class="tip plainbox"><h2>Timer</h2>${phones.length ? `<label class="f" for="f-phone"><span>Dieses Gerät ist</span><select id="f-phone"><option value="">Kein Handy benachrichtigen</option>${phones.map(p => `<option value="${esc(p.id)}" ${p.id === mine.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="chip" id="live" aria-pressed="${mine.live !== false}">Countdown anzeigen</button>${mine.live !== false ? `<button class="chip" id="island" aria-pressed="${Boolean(mine.island)}">In der Island klingeln</button>` : ''}<button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? 'Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist. Mit Countdown läuft die Zeit auch auf dem Sperrbildschirm und in der Dynamic Island. „In der Island klingeln“ klingelt dort am Ende rund eine Minute lang statt mit einer Meldung. Tippe auf die Island, um es zu beenden.' : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
+    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="chip" id="live" aria-pressed="${mine.live !== false}">Countdown anzeigen</button>${mine.live !== false ? `<button class="chip" id="island" aria-pressed="${Boolean(mine.island)}">In der Island klingeln</button>` : ''}<button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? `Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist. Mit Countdown läuft die Zeit auch auf dem Sperrbildschirm und in der Dynamic Island. „In der Island klingeln“ klingelt dort am Ende rund eine Minute lang statt mit einer Meldung. Tippe auf die Island oder öffne das Kochbuch, um es zu beenden.${mine.loud ? ' Weil die Island bei Stummschaltung still bleibt, kommt zusätzlich eine laute Meldung.' : ''}` : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
     : '<p>Damit sich Timer auch bei gesperrtem Handy melden, öffne auf dem Handy die App von Home Assistant und erlaube dort Mitteilungen.</p>'}</section>`;
   if (!phones.length) return;
   $('#f-phone').onchange = e => {
@@ -1403,14 +1403,6 @@ function paintPhones() {
     if ($('#ring')) $('#ring').disabled = false;
   };
 }
-
-// Wer auf die klingelnde Island tippt, landet im Kochbuch. Damit ist der Timer gehört.
-function hushPhone() {
-  const phone = store.get('handy');
-  if (document.visibilityState === 'visible' && phone?.id && phone.island) api.phoneQuiet(phone.id).catch(() => {});
-}
-document.addEventListener('visibilitychange', hushPhone);
-hushPhone();
 
 /* ---------- Sichere Verbindung ---------- */
 const onHome = () => Boolean(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
@@ -1792,7 +1784,7 @@ function tick() {
     node.classList.toggle('done', !left);
     node.classList.toggle('next', t === next);
     $('.plus', node).textContent = t === next && going.length > 1 ? `+${going.length - 1}` : '';
-    if (!left && Date.now() - t.end < 60_000) ringing = true;
+    if (!left && !t.heard && Date.now() - t.end < 60_000) ringing = true;
   });
   if (ringing && Date.now() - (tick.last || 0) > 1900) { tick.last = Date.now(); beep(); }
   if ($('#running')) paintRunning();
@@ -1802,6 +1794,18 @@ const countdown = left => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 };
 setInterval(tick, 500);
+
+/* Wer auf die klingelnde Island tippt oder das Kochbuch öffnet, hat den Timer gehört. Die Island öffnet das Kochbuch
+   in der App von Home Assistant, dort ist oft kein Handy gewählt. Dann entscheidet der Server. */
+function hushPhone() {
+  if (document.visibilityState !== 'visible' || !api.phoneQuiet) return;
+  const phone = store.get('handy')?.id;
+  if (!phone && !(inSidebar() && /Home ?Assistant/i.test(navigator.userAgent))) return;
+  timers.forEach(t => { if (t.push && t.push !== 'neu' && t.end <= Date.now()) t.heard = true; });
+  api.phoneQuiet(phone || '').catch(() => {});
+}
+document.addEventListener('visibilitychange', hushPhone);
+hushPhone();
 
 /* Alle laufenden Timer: die von diesem Gerät und die, die der Server für ein Handy der Familie stellt. */
 let remote = [], remoteAt = 0;       // zuletzt bekannter Stand vom Server

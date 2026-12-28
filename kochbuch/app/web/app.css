@@ -141,6 +141,7 @@ body:has(.cook) #timers{z-index:30;inset:auto var(--gut) calc(92px + var(--below
 .edit{padding:0 var(--gut) 40px;max-width:760px;margin:auto}
 .ehead{position:sticky;top:0;z-index:4;background:var(--brand);color:#fff;padding:calc(10px + var(--above)) var(--gut) 10px}
 .ehead>div{max-width:724px;margin:auto;display:flex;align-items:center;gap:12px}.ehead h1{flex:1;font-size:22px}
+@media(max-width:340px){.ehead h1{font-size:18px}}
 .photo{display:grid;place-items:center;position:relative;width:100%;aspect-ratio:16/10;border-radius:24px;overflow:hidden;background:var(--herb);color:#0f2f27;margin:20px 0 8px;cursor:pointer;font-weight:650;text-align:center}
 .photo span{display:grid;justify-items:center;gap:8px}.photo span svg{width:44px;height:44px}
 .photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
