@@ -1397,7 +1397,7 @@ async function scalePage() {
 /* Wie sich ein Timer am Ende meldet. Eine Auswahl setzt alle drei Angaben. Wer noch nichts gewählt hat, behält seine alten. */
 const ENDINGS = {
   kurz: ['Eine Meldung', { live: true, island: false, loud: false }, 'Die Zeit läuft auf dem Sperrbildschirm und in der Dynamic Island. Am Ende kommt eine Meldung mit Ton.'],
-  island: ['Island klingelt', { live: true, island: true, loud: false }, 'Die Zeit läuft in der Dynamic Island und dort klingelt es am Ende rund eine Minute lang. Danach geht sie von selbst aus. Früher ist Ruhe, wenn du darauf tippst oder das Kochbuch öffnest. Ist das iPhone stumm, bleibt sie still.'],
+  island: ['Island klingelt', { live: true, island: true, loud: false }, 'Die Zeit läuft in der Dynamic Island und dort klingelt es am Ende rund 10 Sekunden lang. Danach geht sie von selbst aus. Früher ist Ruhe, wenn du darauf tippst oder das Kochbuch öffnest. Ist das iPhone stumm, bleibt sie still.'],
   laut: ['Auch wenn stumm', { live: true, island: true, loud: true }, 'Die Dynamic Island klingelt, dazu kommt eine laute Meldung, selbst bei stummem iPhone. Dafür muss die App von Home Assistant kritische Hinweise senden dürfen.'],
   ohne: ['Ohne Countdown', { live: false, island: false, loud: false }, 'Es kommt nur am Ende eine Meldung. Der Name des Rezepts steht vorher nicht auf dem Sperrbildschirm.'],
 };
@@ -1807,7 +1807,7 @@ function beep() {
 const nameOf = t => [t.label, t.dish].filter(Boolean).join(', ');
 function tick() {
   // Hat die Island geklingelt, geht der Timer auch hier von selbst weg. Sonst wartet er auf „Beenden“, höchstens eine Stunde.
-  timers = timers.filter(t => t.end > Date.now() - (t.island ? 75_000 : 3600_000));
+  timers = timers.filter(t => t.end > Date.now() - (t.island ? 15_000 : 3600_000));
   store.set('kochbuch-timer', timers.length ? timers : null);
   const box = $('#timers');
   const shown = $$('.timer', box).map(n => Number(n.dataset.id));

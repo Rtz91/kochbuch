@@ -714,7 +714,7 @@ def hide_live(timer):
 
 
 # Ein iPhone spielt den Ton nur einmal je Aktualisierung. Deshalb kommt sie am Ende mehrmals.
-ISLAND_TIMES, ISLAND_GAP = 8, 8       # zusammen rund eine Minute
+ISLAND_TIMES, ISLAND_GAP = 3, 3.5     # zusammen rund 10 Sekunden
 ringing = {}                          # klingelnde Timer: Kennung, dazu Handy und das Signal zum Aufhören
 
 

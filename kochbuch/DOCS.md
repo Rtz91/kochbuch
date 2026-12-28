@@ -31,7 +31,7 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. Darunter legst du fest, was passiert, wenn die Zeit um ist:
 
 - **Eine Meldung:** Die Restzeit läuft auf dem Sperrbildschirm und in der Dynamic Island, am Ende kommt eine Meldung mit Ton.
-- **Island klingelt:** Statt der Meldung klappt die Dynamic Island auf und klingelt rund eine Minute lang alle paar Sekunden. Danach verschwindet sie von selbst. Ist das iPhone stumm geschaltet, vibriert es höchstens.
+- **Island klingelt:** Statt der Meldung klappt die Dynamic Island auf und klingelt rund 10 Sekunden lang. Danach verschwindet sie von selbst. Ist das iPhone stumm geschaltet, vibriert es höchstens.
 - **Auch wenn stumm:** Die Island klingelt, dazu kommt eine laute Meldung, auch bei stummem Handy. Dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen.
 - **Ohne Countdown:** Es kommt nur am Ende eine Meldung.
 
