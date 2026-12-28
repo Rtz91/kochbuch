@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -1081,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
         match route:
             case ("POST", "api", "shopping"):
                 # Mit uid wird ein vorhandener Eintrag ergänzt, ohne uid ein neuer angelegt.
-                items = [{"uid": text(i.get("uid"), 500), "text": text(i.get("text"), 200),
+                items = [{"uid": text(i.get("uid"), 500), "id": text(i.get("id"), 60), "text": text(i.get("text"), 200),
                           "key": text(i.get("key"), 200), "name": text(i.get("name"), 200)}
                          for i in (raw.get("items") if isinstance(raw.get("items"), list) else [])[:200]
                          if isinstance(i, dict) and text(i.get("text"), 200)]

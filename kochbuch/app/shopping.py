@@ -86,14 +86,38 @@ def refresh(chosen):
     return True
 
 
+# Bricht die Verbindung mitten in der Übertragung ab, schickt das Handy den Eintrag später noch einmal.
+# An seiner Kennung ist zu erkennen, dass er schon auf der Liste steht.
+known, known_lock = {}, threading.Lock()
+
+
+def first_time(mark):
+    if not mark:
+        return True
+    with known_lock:
+        if mark in known:
+            return False
+        known[mark] = True
+        for old in list(known)[:-2000]:
+            del known[old]
+    return True
+
+
 def add(chosen, items):
     entry = current(chosen)
     for done, item in enumerate(items):
         try:
             if item["uid"]:
                 call("update_item", entry, item=item["uid"], rename=item["text"])
+            elif first_time(item["id"]):
+                try:
+                    call("add_item", entry, item=item["text"])
+                except ApiError:
+                    with known_lock:
+                        known.pop(item["id"], None)
+                    raise
             else:
-                call("add_item", entry, item=item["text"])
+                item["key"] = ""   # zählt nicht noch einmal für "Oft gekauft"
         except ApiError as err:
             raise ApiError(502, f"Nur {done} von {len(items)} Zutaten sind auf der Liste angekommen. Versuche es noch einmal."
                            if done else str(err), added=done) from None

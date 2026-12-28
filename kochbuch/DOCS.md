@@ -98,6 +98,12 @@ Temperatur und Backzeit im Rezept gelten für einen Pizzaofen. Unter **Erweitert
 
  Gibt es mehrere Listen, wählst du unter **Mehr** einmal die richtige. Gibt es noch keine, lege in Home Assistant unter **To-do-Listen** eine mit dem Namen „Einkaufsliste“ an.
 
+### Ohne Verbindung einkaufen
+
+Im Laden zeigt **Einkauf** den letzten Stand von zu Hause. Du kannst abhaken, eintragen, ändern und löschen. Die Änderungen bleiben auf dem Handy und gehen an Home Assistant, sobald du das Kochbuch im Heimnetz wieder öffnest. Von selbst im Hintergrund geht das auf dem iPhone nicht. Hat zu Hause jemand etwas anderes geändert, bleibt beides erhalten. Beim selben Eintrag gilt, was zuletzt übertragen wurde.
+
+Damit sich das Kochbuch unterwegs überhaupt öffnen lässt, braucht es die **Sichere Verbindung (HTTPS)** und das Symbol auf dem Homescreen, das mit dieser Adresse angelegt wurde. Öffne es zu Hause einmal, damit es sich die Seite und die Liste merkt.
+
 ### Zettel und Screenshots auswerten
 
 Unter **Einkauf** oder **KI-Koch** wählst du ein Foto vom Einkaufszettel, einen Screenshot oder fügst Text ein. Die erkannten Artikel prüfst du zuerst, danach kommen sie auf die Liste. Bilder brauchen einen KI-Dienst in Home Assistant, der Bilder lesen kann. Text mit einem Artikel pro Zeile geht auch ohne.

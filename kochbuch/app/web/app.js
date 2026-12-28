@@ -38,7 +38,13 @@ Object.assign(ICONS, {
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ---------- Server ---------- */
+const noNet = () => Object.assign(new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?'), { offline: true });
 const serverApi = {
+  // Unterwegs wartet der Browser mitunter eine Minute auf die Adresse von zu Hause. Eine kurze Anfrage klärt das schneller.
+  near(answer) {
+    const there = fetch('health', { cache: 'no-store', signal: AbortSignal.timeout?.(4000) }).then(res => res.ok, () => false);
+    return Promise.race([answer, there.then(ok => { if (!ok) throw noNet(); return answer; })]);
+  },
   async call(method, path, body, raw) {
     let res;
     try {
@@ -48,7 +54,7 @@ const serverApi = {
         body: raw || (method === 'GET' ? undefined : JSON.stringify(body ?? {})),
       });
     } catch {
-      throw new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?');
+      throw noNet();
     }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && !locked) { locked = true; render(); }
@@ -69,16 +75,16 @@ const serverApi = {
   planAdd(entry) { return this.call('POST', 'api/plan', entry); },
   planChange(id, entry) { return this.call('PATCH', `api/plan/${id}`, entry); },
   planRemove(id) { return this.call('DELETE', `api/plan/${id}`); },
-  shopping() { return this.call('GET', 'api/shopping'); },
-  shoppingAdd(items) { return this.call('POST', 'api/shopping', { items }); },
-  shoppingRename(uid, text) { return this.call('PATCH', 'api/shopping', { uid, text }); },
-  shoppingRemove(uid) { return this.call('DELETE', 'api/shopping', { uid }); },
+  shopping() { return this.near(this.call('GET', 'api/shopping')); },
+  shoppingAdd(items) { return this.near(this.call('POST', 'api/shopping', { items })); },
+  shoppingRename(uid, text) { return this.near(this.call('PATCH', 'api/shopping', { uid, text })); },
+  shoppingRemove(uid) { return this.near(this.call('DELETE', 'api/shopping', { uid })); },
   shoppingStaples(staples) { return this.call('PUT', 'api/shopping/staples', { staples }); },
-  shoppingAisle(key, aisle) { return this.call('PUT', 'api/shopping/aisle', { key, aisle }); },
-  shoppingTick(uid, done) { return this.call('PATCH', 'api/shopping', { uid, done }); },
+  shoppingAisle(key, aisle) { return this.near(this.call('PUT', 'api/shopping/aisle', { key, aisle })); },
+  shoppingTick(uid, done) { return this.near(this.call('PATCH', 'api/shopping', { uid, done })); },
   shoppingRefresh() { return this.call('POST', 'api/shopping/refresh'); },
   shoppingForget(key) { return this.call('DELETE', 'api/shopping/often', { key }); },
-  shoppingClear() { return this.call('DELETE', 'api/shopping/done'); },
+  shoppingClear() { return this.near(this.call('DELETE', 'api/shopping/done')); },
   shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
   access() { return this.call('GET', 'api/access'); },
   unlock(pin) { return this.call('POST', 'api/access', { pin }); },
@@ -735,8 +741,11 @@ function inStock(key, staples) {
 
 /* Änderungen an der Einkaufsliste stehen sofort auf dem Bildschirm und gehen danach der Reihe nach an
    Home Assistant. Hängt dort Apple Erinnerungen dran, dauert jede einige Sekunden, und auch danach kann
-   Home Assistant kurz noch den alten Stand melden. Darum gilt eine Änderung, bis sie dort zu sehen ist. */
-let shopping = null, reported = null, changes = [], sending = Promise.resolve(), lastNew = 0, asked = 0, answered = 0;
+   Home Assistant kurz noch den alten Stand melden. Darum gilt eine Änderung, bis sie dort zu sehen ist.
+   Ohne Verbindung wird sie geparkt (parked) und übertragen, sobald das Kochbuch wieder erreichbar ist.
+   Liste und Änderungen liegen dafür im Speicher des Handys und überstehen auch das Schließen. */
+let shopping = null, reported = null, changes = [], sending = Promise.resolve(), asked = 0, answered = 0, offline = false;
+const newId = () => `neu-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;   // daran erkennt der Server auch Wiederholungen
 const born = new Map(), idOf = uid => born.get(uid) ?? uid;     // vorläufige Kennung -> die von Home Assistant
 const HOLD = 60000;
 
@@ -745,6 +754,7 @@ const CHANGE = {
   tick: { show: (l, c) => l.map(i => i.uid === idOf(c.uid) ? { ...i, done: c.done } : i), seen: i => c => !i || i.done === c.done },
   text: { show: (l, c) => l.map(i => i.uid === idOf(c.uid) ? { ...i, text: c.text } : i), seen: i => c => !i || i.text === c.text },
   gone: { show: (l, c) => l.filter(i => i.uid !== idOf(c.uid)), seen: i => () => !i },
+  aisle: { show: l => l },             // uid ist hier das Stichwort der Zutat
 };
 function arrived(c) {
   if (c.kind === 'add') {
@@ -752,35 +762,104 @@ function arrived(c) {
     if (item) born.set(c.uid, item.uid);
     return !!item;
   }
+  if (c.kind === 'aisle') return reported.aisles[c.uid] === c.aisle;
   return !!c.sent && CHANGE[c.kind].seen(reported.items.find(i => i.uid === idOf(c.uid)))(c);
 }
 // Baut die sichtbare Liste aus dem gemeldeten Stand und dem, was noch unterwegs ist.
 function overlay() {
-  shopping = { ...reported, items: changes.reduce((l, c) => CHANGE[c.kind].show(l, c), reported.items) };
+  const aisles = Object.fromEntries(changes.filter(c => c.kind === 'aisle').map(c => [c.uid, c.aisle]));
+  shopping = { ...reported, aisles: { ...reported.aisles, ...aisles }, items: changes.reduce((l, c) => CHANGE[c.kind].show(l, c), reported.items) };
 }
+function remember() {
+  if (window.KOCHBUCH_API || !reported) return;
+  store.set('einkauf', { reported, changes: changes.map(c => c.known ? { ...c, known: [...c.known] } : c), born: [...born].slice(-200) });
+}
+function recall() {
+  const saved = !window.KOCHBUCH_API && store.get('einkauf');
+  if (!saved) return;
+  // Was beim Schließen noch unterwegs war, ist vielleicht nicht angekommen und wird wiederholt.
+  changes = saved.changes.map(c => ({ ...c, parked: !c.sent, ...(c.known ? { known: new Set(c.known) } : {}) }));
+  saved.born.forEach(([a, b]) => born.set(a, b));
+  reported = saved.reported;
+  overlay();
+}
+const parked = () => changes.filter(c => c.parked);
 async function fetchShopping() {
-  const turn = ++asked, next = await api.shopping();
+  const turn = ++asked;
+  let next;
+  try { next = await api.shopping(); } catch (err) { if (err.offline) offline = true; throw err; }
+  offline = false;
   if (turn < answered) return shopping;             // eine später gestellte Frage ist schon beantwortet
   answered = turn; reported = next;
+  if (parked().length) setTimeout(catchUp);
   changes = changes.filter(c => !arrived(c) && !(c.sent && Date.now() > c.sent + HOLD));
-  overlay();
+  overlay(); remember();
   return shopping;
 }
 const showShop = () => { if (reported) overlay(); if ($('#shop') && shopping) paintShop(); };
+
+// Überträgt eine einzelne geparkte Änderung. false: Es gibt nichts mehr zu tun.
+async function deliver(c) {
+  if (c.kind === 'aisle') return api.shoppingAisle(c.uid, c.aisle);
+  if (c.kind === 'add') return api.shoppingAdd([{ id: c.uid, key: c.key, name: c.name, text: c.text }]);
+  const uid = await realId(c.uid);
+  if (!reported.items.some(i => i.uid === uid)) {
+    // Inzwischen hat jemand den Eintrag gelöscht. Eine neu eingetragene Menge darf dabei nicht verloren gehen.
+    if (c.kind !== 'text' || !c.key) return false;
+    Object.assign(c, { kind: 'add', uid: newId(), known: new Set(reported.items.map(i => i.uid)) });
+    return deliver(c);
+  }
+  if (c.kind === 'tick') return api.shoppingTick(uid, c.done);
+  if (c.kind === 'gone') return api.shoppingRemove(uid);
+  return c.key ? api.shoppingAdd([{ uid, key: c.key, name: c.name, text: c.text }]) : api.shoppingRename(uid, c.text);
+}
+let catching = false;
+async function catchUp() {
+  if (catching || !parked().length) return;
+  catching = true;
+  let n = 0;
+  const lost = [], run = sending.then(async () => {
+    for (const c of parked()) {
+      if (!changes.includes(c)) continue;
+      try {
+        const done = await deliver(c);
+        c.parked = false; c.sent = Date.now(); n++;
+        if (done === false) changes = changes.filter(x => x !== c);
+      } catch (err) {
+        if (err.offline) { offline = true; break; }
+        // Home Assistant startet vielleicht gerade neu. Erst nach mehreren Versuchen gilt eine Änderung als gescheitert.
+        if (err.status === 401 || (c.tries = (c.tries || 0) + 1) < 5) break;
+        changes = changes.filter(x => x !== c); lost.push(c);
+      } finally { remember(); }
+    }
+  });
+  sending = run.catch(() => {});
+  await sending;
+  catching = false;
+  showShop();
+  if (lost.length) toast(`Nicht übertragen: ${lost.map(c => c.text || reported.items.find(i => i.uid === idOf(c.uid))?.text || 'eine Änderung').join(', ')}`);
+  else if (n && !parked().length) toast('Einkaufsliste ist wieder abgeglichen');
+  if (n) loadShop();
+}
 
 // send bekommt nichts und überträgt; news beschreibt, was sich dadurch auf der Liste ändert.
 function change(news, send) {
   const known = new Set(reported.items.map(i => i.uid));
   news.forEach(n => { if (n.kind === 'add') n.known = known; });
   changes = changes.filter(c => c.kind === 'add' || !news.some(n => n.kind === c.kind && idOf(n.uid) === idOf(c.uid))).concat(news);
-  showShop();
+  // Geparkte Änderungen gehen der Reihe nach raus, deshalb stellt sich eine neue hinten an.
+  const wait = offline || parked().length > 0;
+  if (wait) news.forEach(n => { n.parked = true; });
+  remember(); showShop();
+  if (wait) { loadShop(); return Promise.resolve(); }
   const run = sending.then(async () => {
     try { await send(); news.forEach(n => { n.sent = Date.now(); }); } catch (err) {
+      if (err.offline) { offline = true; news.forEach(n => { n.parked = true; }); return; }
       const ok = err.data?.added || 0;
       news.forEach((n, i) => { if (i < ok) n.sent = Date.now(); });
       changes = changes.filter(c => c.sent || !news.includes(c));
       throw err;
-    } finally { showShop(); loadShop(); }
+    } finally { remember(); showShop(); loadShop(); }
   });
   sending = run.catch(() => {});
   return run;
@@ -812,10 +891,10 @@ async function sendToList(items) {
   // Nicht alles in einer Anfrage: Das iPhone bricht nach einer Minute ohne Antwort ab.
   for (let i = 0; i < ops.length; i += 20) {
     const part = ops.slice(i, i + 20);
-    const news = part.map(o => o.uid ? { kind: 'text', uid: o.uid, text: o.text } : { kind: 'add', uid: `neu-${++lastNew}`, text: o.text });
+    const news = part.map(o => o.uid ? { kind: 'text', uid: o.uid, key: o.key, name: o.name, text: o.text } : { kind: 'add', uid: newId(), key: o.key, name: o.name, text: o.text });
     runs.push(change(news, async () => {
       const ready = [];
-      for (const o of part) ready.push(o.uid ? { ...o, uid: await realId(o.uid) } : o);
+      for (const [k, o] of part.entries()) ready.push(o.uid ? { ...o, uid: await realId(o.uid) } : { ...o, id: news[k].uid });
       await api.shoppingAdd(ready);
     }));
   }
@@ -976,6 +1055,7 @@ async function loadShop() {
     clearTimeout(soon);
     if (changes.some(c => c.sent)) soon = setTimeout(loadShop, 3000);
   } catch (err) {
+    if (err.offline && reported) { showShop(); return; }
     if ($('#shop')) { $('#shop').innerHTML = `<div class="error"><p>${esc(err.message)}</p><button class="link" id="again">Erneut versuchen</button></div>`; $('#again').onclick = shop; shopping = reported = null; }
   }
 }
@@ -989,15 +1069,17 @@ function paintShop() {
   open.forEach(i => groups.get(aisleOf(readEntry(i.text).key, s.aisles)).push(i));
   const there = new Set(open.map(i => readEntry(i.text).key));
   const often = s.often.filter(o => !there.has(o.key) && !inStock(o.key, s.staples)).slice(0, 10);
+  const waiting = parked().length;
   $('#shop').innerHTML = `
+    ${offline ? `<div class="tip away" role="status"><b>Ohne Verbindung</b><p>Du kannst abhaken und eintragen. ${waiting ? `${waiting === 1 ? 'Eine Änderung wird' : `${waiting} Änderungen werden`} übertragen, sobald du das Kochbuch zu Hause öffnest.` : 'Das Kochbuch überträgt es, sobald du es zu Hause öffnest.'}</p></div>` : ''}
 ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Home Assistant gibt es mehrere Listen. Wähle einmal aus, welche ihr zum Einkaufen benutzt.</p><a class="btn main" href="#mehr">Liste auswählen</a></div>' : ''}
     ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
     ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="150" placeholder="Zum Beispiel: 2 l Milch"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>
-      <a class="btn wide scanbtn" href="#zettel">${icon('camera')}Zettel oder Screenshot auswerten</a>
-      ${often.length ? `<div class="aislehead"><h2 class="aisle">Oft gekauft</h2><button class="link" id="forget">Bearbeiten</button></div><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
+      ${offline ? '' : `<a class="btn wide scanbtn" href="#zettel">${icon('camera')}Zettel oder Screenshot auswerten</a>`}
+      ${often.length ? `<div class="aislehead"><h2 class="aisle">Oft gekauft</h2>${offline ? '' : '<button class="link" id="forget">Bearbeiten</button>'}</div><div class="chips often">${often.map(o => `<button class="chip" data-often="${esc(o.key)}">${icon('plus')}${esc(o.name)}</button>`).join('')}</div>` : ''}
       ${open.length ? [...groups].filter(([, l]) => l.length).map(([a, l]) => `<h2 class="aisle">${esc(a)}</h2><ul class="buy live">${l.map(row).join('')}</ul>`).join('') : `<div class="empty"><h2>${done.length ? 'Alles eingekauft' : 'Die Liste ist leer'}</h2><p>In jedem Rezept und im Wochenplan kannst du Zutaten mit einem Tipp hierher schicken.</p></div>`}
       ${done.length ? `<div class="note"><span>Erledigt</span>${s.canClear ? '<button class="link" id="clear">Erledigte entfernen</button>' : ''}</div><ul class="buy live done">${done.map(row).join('')}</ul>` : ''}
-      <button class="btn wide" id="stock">Vorräte festlegen</button>` : ''}`;
+      ${offline ? '' : '<button class="btn wide" id="stock">Vorräte festlegen</button>'}` : ''}`;
   if ($('#f-item')) { $('#f-item').value = typed; if (focus) $('#f-item').focus(); }
   const act = async f => { try { await f(); } catch (err) { toast(err.message); } await loadShop(); };
   const push = (news, send) => change(news, send).catch(err => toast(err.message));
@@ -1039,9 +1121,7 @@ async function changeItem(item, push) {
   else if (done) {
     const text = entryText(done.name, done.amount), key = keyOf(done.name);
     if (done.aisle !== aisleOf(key, shopping.aisles)) {
-      reported.aisles = { ...reported.aisles, [key]: done.aisle };
-      showShop();
-      api.shoppingAisle(key, done.aisle).catch(err => toast(err.message));
+      push([{ kind: 'aisle', uid: key, aisle: done.aisle }], () => api.shoppingAisle(key, done.aisle));
     }
     if (text !== item.text) push([{ kind: 'text', uid: item.uid, text }], async () => api.shoppingRename(await realId(item.uid), text));
   }
@@ -1082,6 +1162,11 @@ async function stock(act) {
 setInterval(() => { if (location.hash === '#einkauf' && document.visibilityState === 'visible' && !locked && !$('#ask').open) loadShop(); }, 15000);
 setInterval(askAgain, 60000);
 document.addEventListener('visibilitychange', askAgain);
+// Zu Hause gehen geparkte Änderungen raus, egal welche Seite gerade offen ist.
+const homeAgain = () => { if (parked().length && document.visibilityState === 'visible' && !locked) loadShop(); };
+addEventListener('online', homeAgain);
+document.addEventListener('visibilitychange', homeAgain);
+setInterval(() => { if (location.hash !== '#einkauf') homeAgain(); }, 30000);
 
 /* ---------- Mehr, Papierkorb, Familien-PIN ---------- */
 async function pickList() {
@@ -1097,7 +1182,7 @@ function paintLists(s) {
   $('#lists').innerHTML = `<section class="tip plainbox"><h2>Einkaufsliste</h2><label class="f" for="f-list"><span>Liste in Home Assistant</span><select id="f-list">${s.list ? '' : '<option value="">Bitte auswählen</option>'}${s.lists.map(l => `<option value="${esc(l.id)}" ${l.id === s.list ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label></section>`;
   $('#f-list').onchange = async e => {
     if (!e.target.value) return;
-    try { const id = e.target.value; await sending; await api.shoppingList(id); shopping = reported = null; changes = []; toast('Liste gewählt'); } catch (err) { toast(err.message); pickList(); }
+    try { const id = e.target.value; await sending; await api.shoppingList(id); shopping = reported = null; changes = []; store.set('einkauf', null); toast('Liste gewählt'); } catch (err) { toast(err.message); pickList(); }
   };
 }
 
@@ -2581,6 +2666,7 @@ document.addEventListener('visibilitychange', async () => {
   await refresh();
   if (hash === location.hash && !$('#ask').open && document.activeElement?.id !== 'q' && before !== state()) render();
 });
+recall();
 refresh().then(() => {
   reopenCooking(); render(); tick();
   if (locked) return;
