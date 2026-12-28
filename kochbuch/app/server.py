@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -879,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "health":
             with session() as con:
                 con.execute("SELECT count(*) FROM recipes").fetchone()
-            return self.reply(200, {"ok": True})
+            return self.reply(200, {"ok": True, "version": VERSION})
         if path.startswith("bilder/"):
             name = path[7:]
             if IMAGE_NAME.fullmatch(name) and (IMAGES / name).is_file():

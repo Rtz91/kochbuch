@@ -38,6 +38,7 @@ Object.assign(ICONS, {
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ---------- Server ---------- */
+const APP = '1.7.1';                // gleiche Nummer wie VERSION in server.py
 const noNet = () => Object.assign(new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?'), { offline: true });
 const serverApi = {
   // Unterwegs wartet der Browser mitunter eine Minute auf die Adresse von zu Hause. Eine kurze Anfrage klärt das schneller.
@@ -2666,6 +2667,21 @@ document.addEventListener('visibilitychange', async () => {
   await refresh();
   if (hash === location.hash && !$('#ask').open && document.activeElement?.id !== 'q' && before !== state()) render();
 });
+// Vom Homescreen aus lädt das iPhone eine offene Seite nicht neu. Nach einem Update liefe sonst tagelang die alte weiter.
+async function renew() {
+  if (window.KOCHBUCH_API || document.visibilityState !== 'visible') return;
+  let version;
+  try { ({ version } = await (await fetch('health', { cache: 'no-store', signal: AbortSignal.timeout?.(4000) })).json()); } catch { return; }
+  // Nicht mitten im Kochen, Schreiben oder Übertragen, und je Version nur einmal.
+  if (!version || version === APP || sessionStorage.getItem('erneuert') === version || $('#ask').open || slip || running
+    || !/^#?(|einkauf|mehr|pizzen|woche.*|timer|papierkorb|r-\w+)$/.test(location.hash) || changes.some(c => !c.sent && !c.parked)
+    || document.activeElement?.matches('input, textarea, select')) return;
+  sessionStorage.setItem('erneuert', version);
+  location.reload();
+}
+document.addEventListener('visibilitychange', renew);
+setInterval(renew, 600000);
+
 recall();
 refresh().then(() => {
   reopenCooking(); render(); tick();
