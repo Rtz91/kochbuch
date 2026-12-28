@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.12.1"
+VERSION = "1.12.2"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -713,8 +713,8 @@ def hide_live(timer):
         time.sleep(wait)
 
 
-# Ein iPhone spielt den Ton nur einmal je Aktualisierung. Deshalb kommt sie am Ende mehrmals.
-ISLAND_TIMES, ISLAND_GAP = 3, 3.5     # zusammen rund 10 Sekunden
+# Jeder Ton lässt die Island neu aufklappen. Deshalb kommt er nur einmal, danach steht dort kurz „Fertig“.
+ISLAND_STAY = 10                      # Sekunden
 ringing = {}                          # klingelnde Timer: Kennung, dazu Handy und das Signal zum Aufhören
 
 
@@ -728,21 +728,19 @@ def ring(timer):
 
 
 def ring_island(timer, stopped):
-    """Klingelt in der Dynamic Island, bis jemand das Kochbuch öffnet, den Timer beendet oder die Zeit um ist."""
-    rung = False
-    for turn in range(ISLAND_TIMES):
+    """Klingelt einmal in der Dynamic Island. Sie verschwindet von selbst oder sobald jemand das Kochbuch öffnet."""
+    for wait in (2, 0):
         try:
             with live_order:
                 phone.ring_live(timer["phone"], f"kochbuch_{timer['id']}", *live_look(timer))
-            rung = True
+            break
         except (OSError, ValueError) as err:
             print("COUNTDOWN-FEHLER", repr(err), flush=True)
-            if turn and not rung:
-                ring(timer)   # lieber eine normale Meldung als gar keine
-                break
-        if stopped.wait(ISLAND_GAP):
-            break
-    with timer_wake:   # danach verschwindet sie von selbst
+            time.sleep(wait)
+    else:
+        ring(timer)   # lieber eine normale Meldung als gar keine
+    stopped.wait(ISLAND_STAY)
+    with timer_wake:
         ringing.pop(timer["id"], None)
     hide_live(timer)
 

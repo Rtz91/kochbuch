@@ -31,13 +31,13 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. Darunter legst du fest, was passiert, wenn die Zeit um ist:
 
 - **Eine Meldung:** Die Restzeit läuft auf dem Sperrbildschirm und in der Dynamic Island, am Ende kommt eine Meldung mit Ton.
-- **Island klingelt:** Statt der Meldung klappt die Dynamic Island auf und klingelt rund 10 Sekunden lang. Danach verschwindet sie von selbst. Ist das iPhone stumm geschaltet, vibriert es höchstens.
+- **Island klingelt:** Statt der Meldung klappt die Dynamic Island auf und klingelt einmal. Nach rund 10 Sekunden verschwindet sie von selbst. Ist das iPhone stumm geschaltet, vibriert es höchstens.
 - **Auch wenn stumm:** Die Island klingelt, dazu kommt eine laute Meldung, auch bei stummem Handy. Dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen.
 - **Ohne Countdown:** Es kommt nur am Ende eine Meldung.
 
 Mit **Ausprobieren** prüfst du es. Solange die App von Home Assistant offen ist, zeigt iOS die Island nicht an.
 
-Tippst du auf die klingelnde Island, öffnet sich das Kochbuch in der App von Home Assistant und es ist Ruhe. Das Kochbuch vom Homescreen zu öffnen oder dort auf **Beenden** zu tippen geht auch. Klingeln gerade mehrere Handys, muss dafür in der App von Home Assistant unter **Mehr > Timer** dein Handy gewählt sein.
+Tippst du auf die Island, öffnet sich das Kochbuch in der App von Home Assistant.
 
 Der Countdown braucht Home Assistant ab 2026.7, iOS ab 17.2 und in den iPhone-Einstellungen erlaubte Live-Aktivitäten für die App von Home Assistant. Beim Pizzateig erscheint immer nur der nächste Schritt. iOS zeigt einen Countdown höchstens 8 Stunden, bei längeren Timern kommt er deshalb erst in der letzten Stunde. Auf dem Handy wird er mit dem Namen des Rezepts angezeigt, ohne dass du es entsperren musst.
 
