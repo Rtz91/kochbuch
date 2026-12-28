@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -628,6 +628,9 @@ def import_recipe(source, names):
 # Läuft auf dem Server, damit sich ein Timer auch bei gesperrtem Handy meldet. Die Timer
 # stehen in den Einstellungen und überstehen so einen Neustart.
 timer_wake = threading.Condition()
+# Immer nur eine Countdown-Nachricht auf einmal, damit ein Beenden nie vor seinem Start ankommt.
+live_order = threading.Lock()
+LIVE_MAX, LIVE_LATE = 8 * 3600_000, 3600_000   # länger als 8 Stunden zeigt iOS nichts an, solche Timer erst in der letzten Stunde
 
 
 def start_timer(raw):
@@ -635,8 +638,8 @@ def start_timer(raw):
     seconds = number(raw.get("seconds"), 0, 7 * 86400, 0)
     if not seconds or not phone.valid(raw.get("phone")):
         raise ApiError(400, "Für diesen Timer fehlt das Handy.")
-    timer = {"id": secrets.token_hex(8), "end": now() + seconds * 1000, "phone": raw["phone"],
-             "loud": raw.get("loud") is True, "title": text(raw.get("title"), 60) or "Timer fertig", "label": text(raw.get("label"), 200) or "Fertig"}
+    timer = {"id": secrets.token_hex(8), "end": now() + seconds * 1000, "length": seconds * 1000, "phone": raw["phone"],
+             "loud": raw.get("loud") is True, "live": raw.get("live") is True, "title": text(raw.get("title"), 60) or "Timer fertig", "label": text(raw.get("label"), 200) or "Fertig"}
     with timer_wake:
         with session() as con:
             waiting = setting(con, "timers") or []
@@ -648,8 +651,59 @@ def start_timer(raw):
 
 
 def stop_timer(tid):
-    with timer_wake, session() as con:
-        set_setting(con, "timers", [t for t in setting(con, "timers") or [] if t["id"] != tid])
+    with timer_wake:
+        with session() as con:
+            waiting = setting(con, "timers") or []
+            set_setting(con, "timers", [t for t in waiting if t["id"] != tid])
+        timer_wake.notify()   # von einer Reihe ist jetzt vielleicht der nächste Schritt dran
+    for timer in waiting:
+        if timer["id"] == tid and timer.get("shown"):
+            threading.Thread(target=hide_live, args=(timer,), daemon=True).start()
+
+
+def next_live(waiting, due=()):
+    """Timer, deren Countdown jetzt aufs Handy soll. Von den Schritten eines Pizzateigs immer nur der nächste."""
+    found, seen, rung = [], set(), {(t["phone"], t.get("title")) for t in due}
+    for t in sorted(waiting, key=lambda t: t["end"]):
+        if not t.get("live"):
+            continue
+        row, dough = (t["phone"], t.get("title")), t.get("title") != "Timer fertig"
+        if dough:
+            if row in seen:
+                continue
+            seen.add(row)
+        left = t["end"] - now()
+        # Direkt nach dem vorigen Schritt meldet sich das Handy ohnehin, da darf der nächste gleich dazukommen.
+        soon = t.get("length", 0) <= LIVE_MAX or (dough and row in rung)
+        if not t.get("shown") and 5000 < left <= (LIVE_MAX if soon else LIVE_LATE):
+            found.append(t)
+    return found
+
+
+def show_live(timer):
+    dough = timer.get("title") != "Timer fertig"
+    for wait in (3, 10, 0):
+        with live_order:
+            with session() as con:
+                if timer["id"] not in [t["id"] for t in setting(con, "timers") or []]:
+                    return   # inzwischen beendet
+            try:
+                return phone.show(timer["phone"], f"kochbuch_{timer['id']}",
+                                  f"{timer['title']}: {timer['label']}" if dough else timer["label"],
+                                  round(timer["end"] / 1000), "mdi:pizza" if dough else "mdi:timer-outline")
+            except (OSError, ValueError) as err:
+                print("COUNTDOWN-FEHLER", repr(err), flush=True)
+        time.sleep(wait)
+
+
+def hide_live(timer):
+    for wait in (3, 10, 30, 0):
+        with live_order:
+            try:
+                return phone.hide(timer["phone"], f"kochbuch_{timer['id']}")
+            except (OSError, ValueError) as err:
+                print("COUNTDOWN-FEHLER", repr(err), flush=True)
+        time.sleep(wait)
 
 
 def ring(timer):
@@ -667,14 +721,22 @@ def watch_timers():
             with session() as con:
                 waiting = setting(con, "timers") or []
                 due = [t for t in waiting if t["end"] <= now()]
-                if due:
-                    set_setting(con, "timers", [t for t in waiting if t not in due])
-            if not due:
+                waiting = [t for t in waiting if t not in due]
+                fresh = next_live(waiting, due)
+                for t in fresh:
+                    t["shown"] = True
+                if due or fresh:
+                    set_setting(con, "timers", waiting)
+            if not due and not fresh:
                 # Höchstens eine Minute schlafen, falls sich die Uhr des Geräts verstellt.
                 timer_wake.wait(min([60, *(max(.05, (t["end"] - now()) / 1000) for t in waiting)]))
         for timer in due:
             if now() - timer["end"] < 30 * 60_000:   # nach einem langen Ausfall nicht mehr melden
                 threading.Thread(target=ring, args=(timer,), daemon=True).start()
+            if timer.get("shown"):
+                threading.Thread(target=hide_live, args=(timer,), daemon=True).start()
+        for timer in fresh:
+            threading.Thread(target=show_live, args=(timer,), daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):

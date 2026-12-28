@@ -32,3 +32,19 @@ def ring(name, title, message, loud=False):
         "title": title, "message": message,
         "data": {"push": push, "ttl": 0, "priority": "high",
                  "channel": "alarm_stream" if loud else "Kochbuch Timer"}})
+
+
+def show(name, tag, title, end, icon):
+    """Laufender Countdown auf dem Sperrbildschirm und in der Dynamic Island. end in Sekunden seit 1970.
+
+    Zählt auf dem Handy selbst herunter, braucht Home Assistant ab 2026.7 und iOS ab 17.2.
+    https://companion.home-assistant.io/docs/notifications/live-activities"""
+    data = {"tag": tag, "live_update": True, "chronometer": True, "when": end,
+            "notification_icon": icon, "notification_icon_color": "#d3f25a", "color": "#d3f25a"}
+    if panel := importer.panel():
+        data["url"] = f"/{panel}"
+    importer.home_assistant("POST", f"services/notify/{name}", {"title": title, "message": "Timer läuft", "data": data})
+
+
+def hide(name, tag):
+    importer.home_assistant("POST", f"services/notify/{name}", {"message": "clear_notification", "data": {"tag": tag}})

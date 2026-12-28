@@ -1374,17 +1374,18 @@ function paintPhones() {
   const mine = store.get('handy') || {};
   const known = phones.some(p => p.id === mine.id);
   $('#phones').innerHTML = `<section class="tip plainbox"><h2>Timer</h2>${phones.length ? `<label class="f" for="f-phone"><span>Dieses Gerät ist</span><select id="f-phone"><option value="">Kein Handy benachrichtigen</option>${phones.map(p => `<option value="${esc(p.id)}" ${p.id === mine.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? 'Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist.' : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
+    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="chip" id="live" aria-pressed="${mine.live !== false}">Countdown anzeigen</button><button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? 'Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist. Mit Countdown läuft die Zeit auch auf dem Sperrbildschirm und in der Dynamic Island.' : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
     : '<p>Damit sich Timer auch bei gesperrtem Handy melden, öffne auf dem Handy die App von Home Assistant und erlaube dort Mitteilungen.</p>'}</section>`;
   if (!phones.length) return;
   $('#f-phone').onchange = e => {
     const { value } = e.target;
-    store.set('handy', { id: value, loud: Boolean(mine.loud) });
+    store.set('handy', { ...mine, id: value });
     paintPhones();
     if (value) timers.forEach(tellPhone);   // schon laufende Timer melden sich dann auch dort
   };
   if (!known) return;
   $('#loud').onclick = () => { store.set('handy', { ...mine, loud: !mine.loud }); paintPhones(); };
+  $('#live').onclick = () => { store.set('handy', { ...mine, live: mine.live === false }); paintPhones(); };
   $('#ring').onclick = async () => {
     $('#ring').disabled = true;
     try { await api.phoneTest(mine.id, Boolean(mine.loud)); toast('Gesendet. Dein Handy sollte sich gleich melden.'); } catch (err) { toast(err.message); }
@@ -1726,7 +1727,7 @@ async function tellPhone(timer) {
   if (seconds < 1) return;
   timer.push = 'neu';
   try {
-    timer.push = await api.timerStart({ seconds, phone: phone.id, loud: Boolean(phone.loud), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
+    timer.push = await api.timerStart({ seconds, phone: phone.id, loud: Boolean(phone.loud), live: phone.live !== false, label: [timer.dish, timer.label].filter(Boolean).join(', ') });
     if (!timers.includes(timer)) api.timerStop(timer.push).catch(() => {});   // inzwischen beendet
     else { tick(); if ($('#running')) loadTimers(); }   // zeigt gleich, welches Handy klingelt
   } catch { timer.push = ''; toast('Der Timer läuft hier, aber dein Handy kann sich gerade nicht melden.'); }
@@ -2427,7 +2428,7 @@ function pizza() {
       if (does !== 'stop') {
         for (const [t, what] of rise.steps) {
           const seconds = Math.round((t - Date.now()) / 1000);
-          if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, loud: Boolean(phone.loud) }));
+          if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, loud: Boolean(phone.loud), live: phone.live !== false }));
         }
         toast(ids.length === 1 ? 'Dein Handy erinnert dich einmal.' : `Dein Handy erinnert dich ${ids.length}-mal.`, 'Ansehen', () => { location.hash = 'timer'; });
       } else toast('Erinnerungen ausgeschaltet');
