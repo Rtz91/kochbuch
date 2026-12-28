@@ -325,6 +325,8 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 @media print{.resume{display:none}}
 /* Abwiegen mit der Küchenwaage */
 .weigh{display:none;margin-top:18px}.hasscale .weigh{display:inline-flex}.cook .weigh{background:#ffffff1f;color:#fff}
+.both{justify-content:center;margin:18px 0 14px}
+#w-which{font-weight:650;color:var(--ink)}
 .weighing{text-align:center}.weighing p{margin:0;color:var(--soft)}.weighing h2{margin:4px 0 14px;overflow-wrap:anywhere}
 .weighing output{display:block;font:750 clamp(38px,11vw,54px)/1.1 var(--head);font-variant-numeric:tabular-nums}
 .weighing [id=w-now]{min-height:3em;font-variant-numeric:tabular-nums}

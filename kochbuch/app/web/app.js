@@ -108,8 +108,8 @@ const serverApi = {
   async suggest(text, signal) { return this.wait(await this.call('POST', 'api/ideas', { text }), signal); },
   async estimate(id, signal) { return this.wait(await this.call('POST', `api/recipes/${id}/nutrition`), signal); },
   scale() { return this.call('GET', 'api/scale'); },
-  setScale(id) { return this.call('PUT', 'api/scale', { id }); },
-  weight() { return this.call('GET', 'api/scale/now'); },
+  setScale(id, fine) { return this.call('PUT', 'api/scale', { id, fine }); },
+  weight(fine) { return this.call('GET', `api/scale/${fine ? 'fine' : 'now'}`); },
   climate() { return this.call('GET', 'api/climate'); },
   setClimate(id) { return this.call('PUT', 'api/climate', { id }); },
   https() { return this.call('GET', 'api/https'); },
@@ -1228,25 +1228,34 @@ function paintClimate() {
 let scale = null;                    // Gewichtssensoren aus Home Assistant und der gewählte
 const loadScale = async () => {
   if (api.scale) try { scale = await api.scale(); } catch { /* der letzte Stand bleibt */ }
-  document.body.classList.toggle('hasscale', Boolean(scale?.chosen));
+  document.body.classList.toggle('hasscale', Boolean(scale?.chosen || scale?.fine));
 };
+// Zwei Waagen teilen sich die Arbeit: Hefe und Salz auf die feine, Mehl und Wasser auf die große.
+const FINE_MAX = 30;                 // Gramm. Ein Schälchen muss auf eine 100-g-Waage noch mit drauf.
+const onFine = goal => Boolean(scale?.fine) && (!scale.chosen || goal <= FINE_MAX);
+const twoScales = () => Boolean(scale?.fine && scale.chosen);
 async function pickScale() {
   if (scale) paintScale();
   const before = JSON.stringify(scale);
   await loadScale();
-  if (scale && JSON.stringify(scale) !== before && document.activeElement !== $('#f-scale')) paintScale();
+  if (scale && JSON.stringify(scale) !== before && !document.activeElement?.matches('#f-scale, #f-fine')) paintScale();
 }
 function paintScale() {
   if (!$('#scale')) return;
-  const { sensors, chosen } = scale, gone = chosen && !sensors.some(s => s.id === chosen);
-  $('#scale').innerHTML = `<section class="tip plainbox"><h2>Küchenwaage</h2>${sensors.length || gone ? `<label class="f" for="f-scale"><span>Waage aus Home Assistant</span><select id="f-scale"><option value="">Keine</option>${gone ? `<option value="${esc(chosen)}" selected>${esc(chosen)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === chosen ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
-    <p class="hint">Das Gewicht siehst du über die Waage oben auf der Startseite. Beim Kochen steht unter den Zutaten „Abwiegen“. Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keine Waage. Sobald dort eine eingerichtet ist, wählst du sie hier aus.</p>'}</section>`;
-  if ($('#f-scale')) $('#f-scale').onchange = async e => {
+  const { sensors, chosen, fine } = scale;
+  const pick = (id, name, value, none) => {
+    const gone = value && !sensors.some(s => s.id === value);
+    return `<label class="f" for="${id}"><span>${name}</span><select id="${id}"><option value="">${none}</option>${gone ? `<option value="${esc(value)}" selected>${esc(value)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === value ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`;
+  };
+  $('#scale').innerHTML = `<section class="tip plainbox"><h2>Küchenwaage</h2>${sensors.length || chosen || fine ? `${pick('f-scale', 'Waage aus Home Assistant', chosen, 'Keine')}${sensors.length > 1 || fine ? pick('f-fine', 'Feinwaage für kleine Mengen (optional)', fine, 'Keine') : ''}
+    <p class="hint">Das Gewicht siehst du über die Waage oben auf der Startseite. Beim Kochen steht unter den Zutaten „Abwiegen“.${sensors.length > 1 || fine ? ` Mit einer Feinwaage wiegst du Mengen bis ${FINE_MAX} g dort ab, alles andere auf der großen.` : ''} Die Wahl gilt für alle Geräte.</p>` : '<p>In Home Assistant gibt es noch keine Waage. Sobald dort eine eingerichtet ist, wählst du sie hier aus.</p>'}</section>`;
+  for (const [q, key] of [['#f-scale', 'chosen'], ['#f-fine', 'fine']]) if ($(q)) $(q).onchange = async e => {
     const id = e.target.value;
+    if (id && id === scale[key === 'fine' ? 'chosen' : 'fine']) { toast('Diese Waage ist schon im anderen Feld gewählt.'); paintScale(); return; }
     try {
-      await api.setScale(id); scale.chosen = id;
-      document.body.classList.toggle('hasscale', Boolean(id));
-      toast(id ? 'Waage gewählt' : 'Ohne Waage');
+      await api.setScale(id, key === 'fine'); scale[key] = id;
+      document.body.classList.toggle('hasscale', Boolean(scale.chosen || scale.fine));
+      toast(id ? 'Waage gewählt' : key === 'fine' ? 'Ohne Feinwaage' : 'Ohne Waage');
     } catch (err) { toast(err.message); }
     paintScale();
   };
@@ -1269,7 +1278,7 @@ const grammage = n => `${(Math.abs(n) < 10 ? Math.round(n * 100) / 100 : Math.ab
 function weigh(r, items, list, factor) {
   const todo = weighable(list, factor);
   let at = 0, zero = null, raw = null, live = false, problem = '';
-  return sheet(`<div class="weighing"><p id="w-count"></p><h2 id="w-name"></h2><output id="w-left"></output><div class="wbar" aria-hidden="true"><i></i></div><p id="w-now"></p>
+  return sheet(`<div class="weighing"><p id="w-count"></p><p id="w-which" hidden></p><h2 id="w-name"></h2><output id="w-left"></output><div class="wbar" aria-hidden="true"><i></i></div><p id="w-now"></p>
     <div class="row"><button type="button" class="btn" id="w-zero">Auf null</button><button type="button" class="btn main" id="w-next"></button></div><button type="button" class="link" data-close>Schließen</button></div>`, (box, close) => {
     const paint = () => {
       const it = todo[at], goal = gramsOf(it, factor), net = live ? raw - zero : 0, left = goal - net;
@@ -1277,6 +1286,8 @@ function weigh(r, items, list, factor) {
       $('.weighing', box).dataset.state = state;
       $('#w-count').textContent = `Zutat ${at + 1} von ${todo.length}`;
       $('#w-name').textContent = it.name;
+      $('#w-which').hidden = !twoScales();
+      $('#w-which').textContent = onFine(goal) ? 'Auf der Feinwaage' : 'Auf der großen Waage';
       $('#w-left').textContent = !live ? grammage(goal) : state === 'good' ? 'Passt' : left > 0 ? `Noch ${grammage(left)}` : `${grammage(-left)} zu viel`;
       $('#w-now').textContent = live ? `${grammage(net)} von ${grammage(goal)}` : problem || 'Schalte die Waage ein. Bis sie verbunden ist, kann es eine halbe Minute dauern.';
       $('.wbar i', box).style.width = `${Math.min(100, Math.max(0, net / goal * 100))}%`;
@@ -1286,8 +1297,11 @@ function weigh(r, items, list, factor) {
     const read = async () => {
       if (!box.open || !box.contains(count)) return;
       if (document.visibilityState === 'visible') {
+        const fine = onFine(gramsOf(todo[at], factor));
         try {
-          const now = await api.weight();
+          const now = await api.weight(fine);
+          // Beim Weitertippen kann inzwischen die andere Waage dran sein, dann gilt dieser Wert nicht.
+          if (box.open && fine !== onFine(gramsOf(todo[at], factor))) { setTimeout(read); return; }
           ({ live } = now); problem = '';
           if (live) {
             raw = now.grams;
@@ -1307,7 +1321,10 @@ function weigh(r, items, list, factor) {
       done.add(i); ticked.set(r.id, done);
       $$(`[data-tick="${i}"]`).forEach(x => { x.checked = true; });
       if (at === todo.length - 1) { close(true); return; }
-      at++; if (live) zero = raw;
+      const before = onFine(gramsOf(todo[at], factor));
+      at++;
+      if (before !== onFine(gramsOf(todo[at], factor))) { zero = raw = null; live = false; }   // andere Waage, fängt neu an
+      else if (live) zero = raw;
       paint();
     };
     paint();
@@ -1315,31 +1332,35 @@ function weigh(r, items, list, factor) {
   });
 }
 
-/* Die Waage als eigene Ansicht. bowl merkt sich über die Ansicht hinaus, was nicht zählt: Schüssel und alles davor. */
-const bowl = { zero: 0, seen: 0, goal: 0 };
+/* Die Waage als eigene Ansicht. bowls merkt sich über die Ansicht hinaus, was nicht zählt: Schüssel und alles davor. */
+const bowls = { big: { zero: 0, seen: 0, goal: 0 }, fine: { zero: 0, seen: 0, goal: 0 } };
+let useFine = false;                 // welche der beiden Waagen die Ansicht zeigt
 const signed = n => `${n < 0 ? '−' : ''}${grammage(Math.abs(n))}`;
-const TURN = 1000;                   // ohne Zielgewicht läuft der Ring je Kilo einmal herum
 async function scalePage() {
   mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Waage</h1></div></header><main class="edit" id="balance"></main>`);
   $('#cancel').onclick = () => goBack('');
   const box = $('#balance');
   if (!scale) await loadScale();
   if (!box.isConnected) return;
-  if (!scale?.chosen) {
+  if (!scale?.chosen && !scale?.fine) {
     box.innerHTML = `<section class="tip plainbox noscale">${icon('scale')}<h2>Noch keine Waage gewählt</h2><p>Sobald deine Waage in Home Assistant eingerichtet ist, wählst du sie unter „Mehr“ aus.</p><a class="btn main" href="#mehr">Waage wählen</a></section>`;
     return;
   }
+  if (!twoScales()) useFine = Boolean(scale.fine);
+  const fine = useFine, bowl = bowls[fine ? 'fine' : 'big'], turn = fine ? 100 : 1000;   // ohne Zielgewicht läuft der Ring je 1 kg oder 100 g einmal herum
   const ticks = Array.from({ length: 40 }, (_, i) => `<line x1="100" y1="${i % 10 ? 20 : 18}" x2="100" y2="${i % 10 ? 24 : 28}" transform="rotate(${i * 9} 100 100)"/>`).join('');
-  box.innerHTML = `<div class="dial" data-state="wait"><svg viewBox="0 0 200 200" aria-hidden="true"><g>${ticks}</g><circle cx="100" cy="100" r="92"/><circle id="s-ring" cx="100" cy="100" r="92" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 100 100)"/></svg><div><small id="s-top"></small><output id="s-now"></output><small id="s-sum"></small></div></div>
+  box.innerHTML = `${twoScales() ? `<div class="chips wrapd both"><button class="chip" data-fine="" aria-pressed="${!fine}">Große Waage</button><button class="chip" data-fine="1" aria-pressed="${fine}">Feinwaage</button></div>` : ''}<div class="dial" data-state="wait"><svg viewBox="0 0 200 200" aria-hidden="true"><g>${ticks}</g><circle cx="100" cy="100" r="92"/><circle id="s-ring" cx="100" cy="100" r="92" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 100 100)"/></svg><div><small id="s-top"></small><output id="s-now"></output><small id="s-sum"></small></div></div>
     <p class="hint" id="s-hint" role="status"></p>
     <button class="btn main wide" id="s-zero">Auf null</button>
-    <label class="f" for="s-goal"><span>Zielgewicht in Gramm (optional)</span><input id="s-goal" inputmode="decimal" autocomplete="off" placeholder="z. B. 500" value="${bowl.goal ? String(bowl.goal).replace('.', ',') : ''}"></label>`;
+    <label class="f" for="s-goal"><span>Zielgewicht in Gramm (optional)</span><input id="s-goal" inputmode="decimal" autocomplete="off" placeholder="z. B. ${fine ? '1,5' : '500'}" value="${bowl.goal ? String(bowl.goal).replace('.', ',') : ''}"></label>`;
+  const dial = $('.dial', box);
+  $$('[data-fine]', box).forEach(b => b.onclick = () => { useFine = Boolean(b.dataset.fine); scalePage(); });
   let raw = null, live = false, problem = '';
   const paint = () => {
     const net = live ? Math.round((raw - bowl.zero) * 100) / 100 : 0, left = bowl.goal - net;
     const slack = slackOf(bowl.goal);
     const state = !live ? 'wait' : !bowl.goal ? '' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
-    const share = bowl.goal ? net / bowl.goal : net % TURN / TURN;
+    const share = bowl.goal ? net / bowl.goal : net % turn / turn;
     $('.dial', box).dataset.state = state;
     $('#s-now').textContent = live ? signed(net) : '– g';
     $('#s-top').textContent = !live || !bowl.goal ? '' : state === 'good' ? 'Passt' : left > 0 ? `Noch ${grammage(left)}` : `${grammage(-left)} zu viel`;
@@ -1349,10 +1370,11 @@ async function scalePage() {
     $('#s-zero').disabled = !live;
   };
   const read = async () => {
-    if (!box.isConnected) return;
+    if (!box.isConnected || !dial.isConnected) return;
     if (document.visibilityState === 'visible') {
       try {
-        const now = await api.weight();
+        const now = await api.weight(fine);
+        if (!dial.isConnected) return;   // inzwischen auf die andere Waage gewechselt
         ({ live } = now); problem = '';
         if (live) {
           raw = now.grams;
@@ -1361,7 +1383,7 @@ async function scalePage() {
           bowl.seen = Date.now();
         }
       } catch (err) { live = false; problem = err.message; }
-      if (!box.isConnected) return;
+      if (!dial.isConnected) return;
       paint();
     }
     setTimeout(read, live ? 400 : 1500);
@@ -1372,12 +1394,26 @@ async function scalePage() {
   paint();
   read();
 }
+/* Wie sich ein Timer am Ende meldet. Eine Auswahl setzt alle drei Angaben. Wer noch nichts gewählt hat, behält seine alten. */
+const ENDINGS = {
+  kurz: ['Eine Meldung', { live: true, island: false, loud: false }, 'Die Zeit läuft auf dem Sperrbildschirm und in der Dynamic Island. Am Ende kommt eine Meldung mit Ton.'],
+  island: ['Island klingelt', { live: true, island: true, loud: false }, 'Die Zeit läuft in der Dynamic Island und dort klingelt es am Ende rund eine Minute lang. Tippe darauf oder öffne das Kochbuch, dann ist Ruhe. Ist das iPhone stumm, bleibt sie still.'],
+  laut: ['Auch wenn stumm', { live: true, island: true, loud: true }, 'Die Dynamic Island klingelt, dazu kommt eine laute Meldung, selbst bei stummem iPhone. Dafür muss die App von Home Assistant kritische Hinweise senden dürfen.'],
+  ohne: ['Ohne Countdown', { live: false, island: false, loud: false }, 'Es kommt nur am Ende eine Meldung. Der Name des Rezepts steht vorher nicht auf dem Sperrbildschirm.'],
+};
+const alertOf = phone => ({ loud: Boolean(phone.loud), live: phone.live !== false, island: Boolean(phone.island) });
+const endingOf = phone => { const a = alertOf(phone); return a.loud ? 'laut' : !a.live ? 'ohne' : a.island ? 'island' : 'kurz'; };
+function phoneSetup() {
+  location.hash = 'timer';
+  setTimeout(() => $('#phones')?.scrollIntoView(), 300);
+}
 function paintPhones() {
   if (!$('#phones')) return;
   const mine = store.get('handy') || {};
-  const known = phones.some(p => p.id === mine.id);
-  $('#phones').innerHTML = `<section class="tip plainbox"><h2>Timer</h2>${phones.length ? `<label class="f" for="f-phone"><span>Dieses Gerät ist</span><select id="f-phone"><option value="">Kein Handy benachrichtigen</option>${phones.map(p => `<option value="${esc(p.id)}" ${p.id === mine.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    ${known ? `<div class="acts"><button class="chip" id="loud" aria-pressed="${Boolean(mine.loud)}">Auch bei Stummschaltung</button><button class="chip" id="live" aria-pressed="${mine.live !== false}">Countdown anzeigen</button>${mine.live !== false ? `<button class="chip" id="island" aria-pressed="${Boolean(mine.island)}">In der Island klingeln</button>` : ''}<button class="btn" id="ring">Ausprobieren</button></div>` : ''}<p class="hint">${known ? `Timer, die du hier startest, melden sich auf diesem Handy, auch wenn es gesperrt ist. Mit Countdown läuft die Zeit auch auf dem Sperrbildschirm und in der Dynamic Island. „In der Island klingeln“ klingelt dort am Ende rund eine Minute lang statt mit einer Meldung. Tippe auf die Island oder öffne das Kochbuch, um es zu beenden.${mine.loud ? ' Weil die Island bei Stummschaltung still bleibt, kommt zusätzlich eine laute Meldung.' : ''}` : 'Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.'}</p>`
+  const known = phones.some(p => p.id === mine.id), chosen = endingOf(mine);
+  $('#phones').innerHTML = `<section class="tip plainbox"><h2>Aufs Handy melden</h2>${phones.length ? `<label class="f" for="f-phone"><span>Dieses Gerät ist</span><select id="f-phone"><option value="">Kein Handy benachrichtigen</option>${phones.map(p => `<option value="${esc(p.id)}" ${p.id === mine.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    ${known ? `<div class="f" role="group" aria-labelledby="endhead"><span id="endhead">Wenn die Zeit um ist</span><div class="chips wrapd">${Object.entries(ENDINGS).map(([k, [name]]) => `<button class="chip" data-ending="${k}" aria-pressed="${k === chosen}">${name}</button>`).join('')}</div></div><p class="hint">${ENDINGS[chosen][2]}</p><div class="acts"><button class="btn" id="ring">Ausprobieren</button></div>`
+    : '<p class="hint">Wähle dein Handy, dann meldet sich ein Timer auch bei gesperrtem Bildschirm.</p>'}`
     : '<p>Damit sich Timer auch bei gesperrtem Handy melden, öffne auf dem Handy die App von Home Assistant und erlaube dort Mitteilungen.</p>'}</section>`;
   if (!phones.length) return;
   $('#f-phone').onchange = e => {
@@ -1387,18 +1423,17 @@ function paintPhones() {
     if (value) timers.forEach(tellPhone);   // schon laufende Timer melden sich dann auch dort
   };
   if (!known) return;
-  $('#loud').onclick = () => { store.set('handy', { ...mine, loud: !mine.loud }); paintPhones(); };
-  if ($('#island')) $('#island').onclick = () => { store.set('handy', { ...mine, island: !mine.island }); paintPhones(); };
-  $('#live').onclick = () => { store.set('handy', { ...mine, live: mine.live === false }); paintPhones(); };
+  $$('[data-ending]').forEach(b => b.onclick = () => { store.set('handy', { id: mine.id, ...ENDINGS[b.dataset.ending][1] }); paintPhones(); $(`[data-ending="${b.dataset.ending}"]`).focus(); });
   $('#ring').onclick = async () => {
     $('#ring').disabled = true;
+    const how = alertOf(mine);
     try {
-      if (mine.island && mine.live !== false) {
+      if (how.island && how.live) {
         // Die Island zeigt nichts, solange die App von Home Assistant selbst offen ist.
-        await api.timerStart({ seconds: 15, phone: mine.id, loud: Boolean(mine.loud), live: true, island: true, label: 'Probe' });
+        await api.timerStart({ seconds: 15, phone: mine.id, ...how, label: 'Probe' });
         toast('Geh jetzt auf den Homescreen, in 15 Sekunden klingelt es.');
       } else {
-        await api.phoneTest(mine.id, Boolean(mine.loud));
+        await api.phoneTest(mine.id, how.loud);
         toast('Gesendet. Dein Handy sollte sich gleich melden.');
       }
     } catch (err) { toast(err.message); }
@@ -1462,14 +1497,14 @@ async function more() {
       ${api.https ? `<a href="#https">${icon('lock')}<span><b>Sichere Verbindung</b><small>${location.protocol === 'https:' ? 'HTTPS ist an' : 'HTTPS im Heimnetz einrichten'}</small></span></a>` : ''}</nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
       <section class="tip plainbox" id="tabset"></section>
-      <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
+      <div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
     store.set('look', look || null);
     if (look) document.documentElement.dataset.theme = look; else delete document.documentElement.dataset.theme;
     $$('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
-  paintTabs(); pickList(); pickPhone(); pickClimate(); pickScale();
+  paintTabs(); pickList(); pickClimate(); pickScale();
   if (!api.access) return;
   if (access) paintHouse(access);
   const before = JSON.stringify(access);
@@ -1740,7 +1775,7 @@ async function tellPhone(timer) {
   if (seconds < 1) return;
   timer.push = 'neu';
   try {
-    timer.push = await api.timerStart({ seconds, phone: phone.id, loud: Boolean(phone.loud), live: phone.live !== false, island: Boolean(phone.island), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
+    timer.push = await api.timerStart({ seconds, phone: phone.id, ...alertOf(phone), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
     if (!timers.includes(timer)) api.timerStop(timer.push).catch(() => {});   // inzwischen beendet
     else { tick(); if ($('#running')) loadTimers(); }   // zeigt gleich, welches Handy klingelt
   } catch { timer.push = ''; toast('Der Timer läuft hier, aber dein Handy kann sich gerade nicht melden.'); }
@@ -1755,7 +1790,7 @@ async function offerPhone() {
   if (!api.phones || store.get('handy-gefragt')) return;
   try { if (!(await api.phones()).length) return; } catch { return; }
   store.set('handy-gefragt', true);
-  toast('Soll dein Handy klingeln, auch wenn es gesperrt ist?', 'Einrichten', () => { location.hash = 'mehr'; });
+  toast('Soll dein Handy klingeln, auch wenn es gesperrt ist?', 'Einrichten', phoneSetup);
 }
 function beep() {
   navigator.vibrate?.([300, 150, 300]);
@@ -1852,7 +1887,8 @@ function timerPage() {
       <div class="quick" role="group" aria-label="Sofort starten">${QUICK.map(m => `<button type="button" class="chip" data-minutes="${m}">${m} Min.</button>`).join('')}</div>
       <div class="own"><label class="f" for="t-hours"><span>Std.</span><input id="t-hours" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="0"></label><label class="f" for="t-minutes"><span>Min.</span><input id="t-minutes" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="0"></label><button class="btn main">Starten</button></div>
     </form>
-    <div id="running"></div></main>`);
+    <div id="running"></div><div id="phones"></div></main>`);
+  pickPhone();
   $('#cancel').onclick = () => goBack('mehr');
   const begin = minutes => {
     const h = Math.floor(minutes / 60), m = minutes % 60;
@@ -2444,7 +2480,7 @@ function pizza() {
   };
   $('#remind').onclick = async () => {
     const phone = store.get('handy'), { does } = $('#remind').dataset, rise = riseOf(p), old = store.get('kochbuch-pizza-erinnerung');
-    if (does !== 'stop' && !phone?.id) { toast('Wähle zuerst dein Handy aus.', 'Einrichten', () => { location.hash = 'mehr'; }); return; }
+    if (does !== 'stop' && !phone?.id) { toast('Wähle zuerst dein Handy aus.', 'Einrichten', phoneSetup); return; }
     $('#remind').disabled = true;
     const ids = [];
     try {
@@ -2453,7 +2489,7 @@ function pizza() {
       if (does !== 'stop') {
         for (const [t, what] of rise.steps) {
           const seconds = Math.round((t - Date.now()) / 1000);
-          if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, loud: Boolean(phone.loud), live: phone.live !== false, island: Boolean(phone.island) }));
+          if (seconds > 5) ids.push(await api.timerStart({ seconds, title: 'Pizzateig', label: what, phone: phone.id, ...alertOf(phone) }));
         }
         toast(ids.length === 1 ? 'Dein Handy erinnert dich einmal.' : `Dein Handy erinnert dich ${ids.length}-mal.`, 'Ansehen', () => { location.hash = 'timer'; });
       } else toast('Erinnerungen ausgeschaltet');

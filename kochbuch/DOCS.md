@@ -28,11 +28,18 @@ Nur wenn du ein Foto oder einen Text auswerten lässt, geht dieses Material an d
 
 ## Timer auf dem Handy
 
-Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. **Auch bei Stummschaltung** klingelt selbst bei lautlosem Handy, dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen. Mit **Ausprobieren** prüfst du es.
+Wähle unter **Mehr > Timer** dein Handy. Timer, die du auf diesem Gerät startest, melden sich dann über die App von Home Assistant, auch bei gesperrtem Bildschirm. Darunter legst du fest, was passiert, wenn die Zeit um ist:
 
-**Countdown anzeigen** lässt die Restzeit auf dem Sperrbildschirm und in der Dynamic Island laufen. Das braucht Home Assistant ab 2026.7, iOS ab 17.2 und in den iPhone-Einstellungen erlaubte Live-Aktivitäten für die App von Home Assistant. Beim Pizzateig erscheint immer nur der nächste Schritt. iOS zeigt einen Countdown höchstens 8 Stunden, bei längeren Timern kommt er deshalb erst in der letzten Stunde. Auf dem Handy wird er mit dem Namen des Rezepts angezeigt, ohne dass du es entsperren musst.
+- **Eine Meldung:** Die Restzeit läuft auf dem Sperrbildschirm und in der Dynamic Island, am Ende kommt eine Meldung mit Ton.
+- **Island klingelt:** Statt der Meldung klappt die Dynamic Island auf und klingelt rund eine Minute lang alle paar Sekunden. Ist das iPhone stumm geschaltet, vibriert es höchstens.
+- **Auch wenn stumm:** Die Island klingelt, dazu kommt eine laute Meldung, auch bei stummem Handy. Dafür muss die App von Home Assistant auf dem iPhone kritische Hinweise senden dürfen.
+- **Ohne Countdown:** Es kommt nur am Ende eine Meldung.
 
-**In der Island klingeln** ersetzt die Meldung am Ende: Die Dynamic Island klappt auf und klingelt rund eine Minute lang alle paar Sekunden. Tippst du darauf, öffnet sich das Kochbuch in der App von Home Assistant und es ist Ruhe. Das Kochbuch vom Homescreen zu öffnen oder dort auf **Beenden** zu tippen geht auch. Klingeln gerade mehrere Handys, muss dafür in der App von Home Assistant unter **Mehr > Timer** dein Handy gewählt sein. Ist das iPhone stumm geschaltet, vibriert es höchstens. Mit **Auch bei Stummschaltung** kommt deshalb zusätzlich eine laute Meldung. Solange die App von Home Assistant offen ist, zeigt iOS die Island nicht an.
+Mit **Ausprobieren** prüfst du es. Solange die App von Home Assistant offen ist, zeigt iOS die Island nicht an.
+
+Tippst du auf die klingelnde Island, öffnet sich das Kochbuch in der App von Home Assistant und es ist Ruhe. Das Kochbuch vom Homescreen zu öffnen oder dort auf **Beenden** zu tippen geht auch. Klingeln gerade mehrere Handys, muss dafür in der App von Home Assistant unter **Mehr > Timer** dein Handy gewählt sein.
+
+Der Countdown braucht Home Assistant ab 2026.7, iOS ab 17.2 und in den iPhone-Einstellungen erlaubte Live-Aktivitäten für die App von Home Assistant. Beim Pizzateig erscheint immer nur der nächste Schritt. iOS zeigt einen Countdown höchstens 8 Stunden, bei längeren Timern kommt er deshalb erst in der letzten Stunde. Auf dem Handy wird er mit dem Namen des Rezepts angezeigt, ohne dass du es entsperren musst.
 
 Über die Uhr auf der Startseite oder unter **Mehr > Timer** startest du einen eigenen Timer: eine der festen Zeiten antippen oder Stunden und Minuten eintragen, auf Wunsch mit Namen. Dort siehst du auch alle Timer und Pizzateig-Erinnerungen der Familie, die an ein Handy gehen, und kannst sie beenden. Ein Tippen auf den Timer unten am Rand führt auch dorthin.
 
@@ -79,6 +86,8 @@ Eine Bluetooth-Waage zeigt beim Kochen live an, wie viel noch fehlt. Eingebunden
 2. Im Kochbuch unter **Mehr > Küchenwaage** den Sensor wählen.
 3. Die **Waage** oben auf der Startseite zeigt das Gewicht groß an. **Auf null** zieht die Schüssel ab, mit einem Zielgewicht siehst du, wie viel noch fehlt.
 4. Beim Kochen unter den Zutaten auf **Abwiegen** tippen. Vorher die Schüssel auf die Waage stellen, sonst danach **Auf null** tippen.
+
+Hast du zusätzlich eine Feinwaage, wähle sie unter **Mehr > Küchenwaage** als **Feinwaage für kleine Mengen**. Beim Abwiegen nimmt das Kochbuch sie von selbst für alles bis 30 g, zum Beispiel Hefe und Salz, und sagt dir, welche Waage dran ist. In der Ansicht **Waage** schaltest du oben zwischen beiden um.
 
 **Nächste Zutat** zählt wieder ab null, die Schüssel kann also stehen bleiben. Milliliter wiegt das Kochbuch nur bei Wasser, Milch, Sahne und Brühe, dort entspricht 1 ml etwa 1 g.
 

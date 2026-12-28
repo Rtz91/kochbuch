@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.11.2"
+VERSION = "1.12.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -973,11 +973,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"chosen": chosen or "", "sensors": climate.sensors()})
         if path == "api/scale":
             with session() as con:
-                chosen = setting(con, "scale")
-            return self.reply(200, {"chosen": chosen or "", "sensors": scale.sensors()})
-        if path == "api/scale/now":
+                chosen, fine = setting(con, "scale"), setting(con, "scale_fine")
+            return self.reply(200, {"chosen": chosen or "", "fine": fine or "", "sensors": scale.sensors()})
+        if path in ("api/scale/now", "api/scale/fine"):
             with session() as con:
-                chosen = setting(con, "scale")
+                chosen = setting(con, "scale" if path.endswith("now") else "scale_fine")
             return self.reply(200, scale.reading(chosen))
         if path == "api/phones":
             return self.reply(200, phone.phones())
@@ -1095,11 +1095,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, {"ok": True})
             case ("PUT", "api", "scale"):
                 raw = self.json()
-                wanted = text(raw.get("id") if isinstance(raw, dict) else "", 300)
+                raw = raw if isinstance(raw, dict) else {}
+                wanted = text(raw.get("id"), 300)
                 if wanted and wanted not in [s["id"] for s in scale.sensors()]:
                     raise ApiError(400, "Diese Waage gibt es in Home Assistant nicht.")
                 with session() as con:
-                    set_setting(con, "scale", wanted or None)
+                    set_setting(con, "scale_fine" if raw.get("fine") is True else "scale", wanted or None)
                 self.reply(200, {"ok": True})
             case ("POST", "api", "phones", "test"):
                 raw = self.json()
