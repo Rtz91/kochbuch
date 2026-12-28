@@ -1370,6 +1370,22 @@ async function scalePage() {
   paint();
   read();
 }
+/* Der Timer der Uhr-App klingelt wie ein Wecker, hat aber keine eigene Adresse. Ein Kurzbefehl startet ihn.
+   https://support.apple.com/guide/shortcuts/apd624386f42/ios */
+const CLOCK_NAME = 'Kochbuch Timer', CLOCK_MAX = 86_399;   // die Uhr-App zählt höchstens 23:59:59
+const clockWorks = () => /iPhone|iPad/.test(navigator.userAgent) && !inSidebar();
+const useClock = seconds => Boolean(store.get('uhr-timer')) && clockWorks() && seconds <= CLOCK_MAX;
+const startClock = seconds => { location.href = `shortcuts://run-shortcut?name=${encodeURIComponent(CLOCK_NAME)}&input=text&text=${Math.round(seconds)}`; };
+function paintClock() {
+  if (!$('#clock') || !clockWorks()) return;
+  const on = Boolean(store.get('uhr-timer'));
+  $('#clock').innerHTML = `<section class="tip plainbox"><h2>iPhone-Timer</h2><p>Timer vom Kochbuch laufen in der Uhr-App. Sie klingeln wie gewohnt und lassen sich in der Dynamic Island stoppen.</p>
+    <div class="acts"><button class="chip" id="useclock" aria-pressed="${on}">iPhone-Timer benutzen</button>${on ? '<button class="btn" id="tryclock">10 Sekunden testen</button>' : ''}</div>
+    ${on ? `<p>Dafür legst du einmal einen Kurzbefehl an:</p><ol class="how"><li>Öffne die App <b>Kurzbefehle</b> und tippe auf <b>+</b>.</li><li>Nenne den Kurzbefehl genau <b>${CLOCK_NAME}</b>.</li><li>Füge die Aktion <b>Zahlen aus Eingabe abrufen</b> hinzu und wähle als Eingabe die <b>Kurzbefehleingabe</b>.</li><li>Füge die Aktion <b>Timer starten</b> hinzu. Setze als Dauer die Variable <b>Zahlen</b> ein und als Einheit <b>Sekunden</b>.</li></ol>
+    <p class="hint">Beim Start springt das iPhone kurz in die Kurzbefehle. Beendest du den Timer im Kochbuch, stopp ihn auch in der Uhr. Timer ab 24 Stunden und Pizzateig-Erinnerungen melden sich weiter über Home Assistant.</p>` : ''}</section>`;
+  $('#useclock').onclick = () => { store.set('uhr-timer', on ? null : true); paintClock(); };
+  if (on) $('#tryclock').onclick = () => startClock(10);
+}
 function paintPhones() {
   if (!$('#phones')) return;
   const mine = store.get('handy') || {};
@@ -1468,7 +1484,8 @@ async function more() {
       ${api.https ? `<a href="#https">${icon('lock')}<span><b>Sichere Verbindung</b><small>${location.protocol === 'https:' ? 'HTTPS ist an' : 'HTTPS im Heimnetz einrichten'}</small></span></a>` : ''}</nav>
       <section class="tip plainbox"><h2>Aussehen</h2><div class="chips wrapd">${THEMES.map(([k, name]) => `<button class="chip" data-look="${k}" aria-pressed="${k === (store.get('look') || '')}">${name}</button>`).join('')}</div><p class="hint">Automatisch richtet sich nach deinem Gerät. Die Wahl gilt nur auf diesem Gerät.</p></section>
       <section class="tip plainbox" id="tabset"></section>
-      <div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
+      <div id="clock"></div><div id="phones"></div><div id="climate"></div><div id="scale"></div><div id="lists"></div><div id="house"></div></main>`);
+  paintClock();
   $$('[data-look]').forEach(b => b.onclick = () => {
     const look = b.dataset.look;
     store.set('look', look || null);
@@ -1734,14 +1751,16 @@ function startTimer(seconds, label, dish) {
   // Der Ton muss beim Antippen freigeschaltet werden, sonst bleibt er auf dem Handy stumm.
   try { audio ||= new AudioContext(); audio.resume(); } catch { /* dann ohne Ton */ }
   const timer = { id: Date.now(), end: Date.now() + seconds * 1000, label, dish };
+  if (useClock(seconds)) timer.clock = true;
   timers.push(timer);
   tick();
-  if (store.get('handy')) tellPhone(timer); else offerPhone();
+  if (timer.clock) startClock(seconds);
+  else if (store.get('handy')) tellPhone(timer); else offerPhone();
 }
 /* Der Server meldet sich über die App von Home Assistant, auch wenn das Handy gesperrt ist. */
 async function tellPhone(timer) {
   const phone = store.get('handy');
-  if (!phone?.id || timer.push || !api.timerStart) return;
+  if (!phone?.id || timer.push || timer.clock || !api.timerStart) return;
   const seconds = Math.ceil((timer.end - Date.now()) / 1000);
   if (seconds < 1) return;
   timer.push = 'neu';
@@ -1754,6 +1773,7 @@ async function tellPhone(timer) {
 function endTimer(id) {
   const t = timers.find(x => x.id === id);
   timers = timers.filter(x => x !== t);
+  if (t?.clock && t.end > Date.now()) toast('Stopp den Timer auch in der Uhr-App, sonst klingelt er dort noch.');
   if (t?.push && t.push !== 'neu' && t.end > Date.now() - 180_000) api.timerStop(t.push).catch(() => toast('Dein Handy meldet sich vielleicht trotzdem noch.'));
   tick();
 }
@@ -1792,7 +1812,7 @@ function tick() {
     node.classList.toggle('done', !left);
     node.classList.toggle('next', t === next);
     $('.plus', node).textContent = t === next && going.length > 1 ? `+${going.length - 1}` : '';
-    if (!left && Date.now() - t.end < 60_000) ringing = true;
+    if (!left && !t.clock && Date.now() - t.end < 60_000) ringing = true;
   });
   if (ringing && Date.now() - (tick.last || 0) > 1900) { tick.last = Date.now(); beep(); }
   if ($('#running')) paintRunning();
