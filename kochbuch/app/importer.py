@@ -213,6 +213,25 @@ def home_assistant(method, path, body=None, timeout=20):
         return json.load(res)
 
 
+panel_seen = {"at": -600.0, "slug": ""}
+
+
+def panel():
+    """Adresse des Kochbuchs in der Seitenleiste, zum Beispiel a1b2c3d4_kochbuch. Leer, wenn es dort nicht steht."""
+    if TOKEN and time.monotonic() - panel_seen["at"] > 600:
+        panel_seen["at"] = time.monotonic()
+        try:
+            request = urllib.request.Request(f"{HA_API.removesuffix('/core/api')}/addons/self/info",
+                                             headers={"Authorization": f"Bearer {TOKEN}"})
+            with urllib.request.urlopen(request, timeout=4) as res:
+                about = json.load(res)["data"]
+            slug = about["slug"] if about.get("ingress_panel") else ""
+            panel_seen["slug"] = slug if re.fullmatch(r"[\w-]+", slug) else ""
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass   # der letzte bekannte Stand bleibt
+    return panel_seen["slug"]
+
+
 def ai_services():
     """Alle erreichbaren KI-Dienste mit dem, was sie können: 1 Daten erzeugen, 2 Bilder lesen, 4 Bilder erzeugen."""
     if not TOKEN:

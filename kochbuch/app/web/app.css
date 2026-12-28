@@ -355,3 +355,4 @@ dialog .additem{display:flex;margin-top:16px}dialog form#cform{display:block;mar
 .order input{position:absolute;opacity:0;width:1px;height:1px}.order input:focus-visible+.tickbox{outline:3px solid var(--yolk);outline-offset:2px}
 .order li{position:relative}
 .away{white-space:normal;margin-bottom:18px}.away p{margin:4px 0 0}
+.away .btn{margin-top:14px;background:var(--bg)}.away .hint{font-size:15px}

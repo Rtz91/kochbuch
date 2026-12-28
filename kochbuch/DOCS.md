@@ -102,6 +102,8 @@ Temperatur und Backzeit im Rezept gelten für einen Pizzaofen. Unter **Erweitert
 
 Im Laden zeigt **Einkauf** den letzten Stand von zu Hause. Du kannst abhaken, eintragen, ändern und löschen. Die Änderungen bleiben auf dem Handy und gehen an Home Assistant, sobald du das Kochbuch im Heimnetz wieder öffnest. Von selbst im Hintergrund geht das auf dem iPhone nicht. Hat zu Hause jemand etwas anderes geändert, bleibt beides erhalten. Beim selben Eintrag gilt, was zuletzt übertragen wurde.
 
+Hat euer Home Assistant einen Fernzugriff, geht es unterwegs auch live: **Live in Home Assistant öffnen** im Hinweis über der Liste öffnet das Kochbuch in der Home-Assistant-App. Dafür muss es dort in der Seitenleiste stehen. Was du vorher ohne Verbindung geändert hast, wartet weiter auf diesem Handy, bis du das Kochbuch zu Hause über den Homescreen öffnest.
+
 Damit sich das Kochbuch unterwegs überhaupt öffnen lässt, braucht es die **Sichere Verbindung (HTTPS)** und das Symbol auf dem Homescreen, das mit dieser Adresse angelegt wurde. Öffne es zu Hause einmal, damit es sich die Seite und die Liste merkt.
 
 ### Zettel und Screenshots auswerten

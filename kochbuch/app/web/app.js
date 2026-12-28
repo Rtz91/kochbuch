@@ -38,7 +38,7 @@ Object.assign(ICONS, {
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ---------- Server ---------- */
-const APP = '1.7.1';                // gleiche Nummer wie VERSION in server.py
+const APP = '1.8.0';                // gleiche Nummer wie VERSION in server.py
 const noNet = () => Object.assign(new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?'), { offline: true });
 const serverApi = {
   // Unterwegs wartet der Browser mitunter eine Minute auf die Adresse von zu Hause. Eine kurze Anfrage klärt das schneller.
@@ -87,7 +87,8 @@ const serverApi = {
   shoppingForget(key) { return this.call('DELETE', 'api/shopping/often', { key }); },
   shoppingClear() { return this.near(this.call('DELETE', 'api/shopping/done')); },
   shoppingList(list) { return this.call('PUT', 'api/shopping', { list }); },
-  access() { return this.call('GET', 'api/access'); },
+  // panel ist die Seite des Kochbuchs in Home Assistant. Gebraucht wird sie unterwegs, darum merkt sie sich das Handy.
+  async access() { const a = await this.call('GET', 'api/access'); store.set('panel', a.panel || null); return a; },
   unlock(pin) { return this.call('POST', 'api/access', { pin }); },
   setPin(pin) { return this.call('PUT', 'api/access', { pin }); },
   setCloudflare(account, token) { return this.call('PUT', 'api/cloudflare', { account, token }); },
@@ -1072,7 +1073,7 @@ function paintShop() {
   const often = s.often.filter(o => !there.has(o.key) && !inStock(o.key, s.staples)).slice(0, 10);
   const waiting = parked().length;
   $('#shop').innerHTML = `
-    ${offline ? `<div class="tip away" role="status"><b>Ohne Verbindung</b><p>Du kannst abhaken und eintragen. ${waiting ? `${waiting === 1 ? 'Eine Änderung wird' : `${waiting} Änderungen werden`} übertragen, sobald du das Kochbuch zu Hause öffnest.` : 'Das Kochbuch überträgt es, sobald du es zu Hause öffnest.'}</p></div>` : ''}
+    ${offline ? `<div class="tip away" role="status"><b>Ohne Verbindung</b><p>Du kannst abhaken und eintragen. ${waiting ? `${waiting === 1 ? 'Eine Änderung wird' : `${waiting} Änderungen werden`} übertragen, sobald du das Kochbuch zu Hause öffnest.` : 'Das Kochbuch überträgt es, sobald du es zu Hause öffnest.'}</p>${store.get('panel') ? `<a class="btn" href="homeassistant://navigate/${esc(store.get('panel'))}?server=default">Live in Home Assistant öffnen</a><p class="hint">Dafür braucht Home Assistant einen Fernzugriff.</p>` : ''}</div>` : ''}
 ${s.lists.length && !s.list ? '<div class="empty"><h2>Welche Liste?</h2><p>In Home Assistant gibt es mehrere Listen. Wähle einmal aus, welche ihr zum Einkaufen benutzt.</p><a class="btn main" href="#mehr">Liste auswählen</a></div>' : ''}
     ${!s.lists.length ? '<div class="empty"><h2>Keine Liste gefunden</h2><p>Lege in Home Assistant unter „To-do-Listen“ eine Liste mit dem Namen „Einkaufsliste“ an. Danach erscheint sie hier.</p></div>' : ''}
     ${s.list ? `<form class="additem" id="additem"><label class="vh" for="f-item">Etwas hinzufügen</label><input id="f-item" autocomplete="off" enterkeyhint="done" maxlength="150" placeholder="Zum Beispiel: 2 l Milch"><button class="round" aria-label="Hinzufügen">${icon('plus')}</button></form>

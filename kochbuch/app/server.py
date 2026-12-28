@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -838,6 +838,7 @@ class Handler(BaseHTTPRequestHandler):
             with session() as con:
                 pin, free = setting(con, "pin"), setting(con, "cloudflare")
             return self.reply(200, {"pin": bool(pin), "inside": self.inside(), "version": VERSION, "cloudflare": bool(free),
+                                    "panel": importer.panel(),
                                     "open": not pin or self.inside() or self.has_key(pin)})
         if path == "api/https":
             return self.reply(200, {"able": secure.available(), "hosts": secure.state()[0]})
