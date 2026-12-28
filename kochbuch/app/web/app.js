@@ -1261,7 +1261,9 @@ function gramsOf(it, factor) {
 }
 const weighable = (list, factor) => list.filter(it => gramsOf(it, factor)).sort((a, b) => LATER.test(b.name) - LATER.test(a.name));
 const weighButton = (list, factor, step) => weighable(list, factor).length ? `<button class="btn weigh" data-weigh="${step}">${icon('scale')}Abwiegen</button>` : '';
-const grammage = n => `${(Math.abs(n) < 20 ? Math.round(n * 10) / 10 : Math.round(n)).toLocaleString('de-DE', { useGrouping: false })} g`;
+// Hefe wiegt oft unter 2 g, da zählen Hundertstel. Entsprechend enger ist dort, was als getroffen gilt.
+const slackOf = goal => Math.max(.05, Math.min(.2, goal * .05), Math.min(5, goal * .01));
+const grammage = n => `${(Math.abs(n) < 10 ? Math.round(n * 100) / 100 : Math.abs(n) < 20 ? Math.round(n * 10) / 10 : Math.round(n)).toLocaleString('de-DE', { useGrouping: false })} g`;
 
 /* Führt Zutat für Zutat durchs Abwiegen. zero ist das Gewicht, das nicht zählt: Schüssel und alles davor. */
 function weigh(r, items, list, factor) {
@@ -1271,7 +1273,7 @@ function weigh(r, items, list, factor) {
     <div class="row"><button type="button" class="btn" id="w-zero">Auf null</button><button type="button" class="btn main" id="w-next"></button></div><button type="button" class="link" data-close>Schließen</button></div>`, (box, close) => {
     const paint = () => {
       const it = todo[at], goal = gramsOf(it, factor), net = live ? raw - zero : 0, left = goal - net;
-      const slack = Math.max(.2, Math.min(5, goal * .01)), state = !live ? 'wait' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
+      const slack = slackOf(goal), state = !live ? 'wait' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
       $('.weighing', box).dataset.state = state;
       $('#w-count').textContent = `Zutat ${at + 1} von ${todo.length}`;
       $('#w-name').textContent = it.name;
@@ -1334,8 +1336,8 @@ async function scalePage() {
     <label class="f" for="s-goal"><span>Zielgewicht in Gramm (optional)</span><input id="s-goal" inputmode="decimal" autocomplete="off" placeholder="z. B. 500" value="${bowl.goal ? String(bowl.goal).replace('.', ',') : ''}"></label>`;
   let raw = null, live = false, problem = '';
   const paint = () => {
-    const net = live ? Math.round((raw - bowl.zero) * 10) / 10 : 0, left = bowl.goal - net;
-    const slack = Math.max(.2, Math.min(5, bowl.goal * .01));
+    const net = live ? Math.round((raw - bowl.zero) * 100) / 100 : 0, left = bowl.goal - net;
+    const slack = slackOf(bowl.goal);
     const state = !live ? 'wait' : !bowl.goal ? '' : Math.abs(left) <= slack ? 'good' : left < 0 ? 'over' : '';
     const share = bowl.goal ? net / bowl.goal : net % TURN / TURN;
     $('.dial', box).dataset.state = state;

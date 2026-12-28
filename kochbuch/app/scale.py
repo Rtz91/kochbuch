@@ -14,7 +14,7 @@ def weight(state):
         n = float(state.get("state")) * GRAMS[(state.get("attributes") or {}).get("unit_of_measurement")]
     except (KeyError, TypeError, ValueError):
         return None
-    return round(n, 1) if math.isfinite(n) else None
+    return round(n, 2) if math.isfinite(n) else None
 
 
 def sensors():
