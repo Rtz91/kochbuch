@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -715,7 +715,6 @@ def hide_live(timer):
 
 # Ein iPhone spielt den Ton nur einmal je Aktualisierung. Deshalb kommt sie am Ende mehrmals.
 ISLAND_TIMES, ISLAND_GAP = 8, 8       # zusammen rund eine Minute
-ISLAND_STAY = 120                     # so lange steht danach noch „Fertig“ da
 ringing = {}                          # klingelnde Timer: Kennung, dazu Handy und das Signal zum Aufhören
 
 
@@ -743,8 +742,7 @@ def ring_island(timer, stopped):
                 break
         if stopped.wait(ISLAND_GAP):
             break
-    stopped.wait(ISLAND_STAY)
-    with timer_wake:
+    with timer_wake:   # danach verschwindet sie von selbst
         ringing.pop(timer["id"], None)
     hide_live(timer)
 

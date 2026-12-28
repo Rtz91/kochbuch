@@ -1397,7 +1397,7 @@ async function scalePage() {
 /* Wie sich ein Timer am Ende meldet. Eine Auswahl setzt alle drei Angaben. Wer noch nichts gewählt hat, behält seine alten. */
 const ENDINGS = {
   kurz: ['Eine Meldung', { live: true, island: false, loud: false }, 'Die Zeit läuft auf dem Sperrbildschirm und in der Dynamic Island. Am Ende kommt eine Meldung mit Ton.'],
-  island: ['Island klingelt', { live: true, island: true, loud: false }, 'Die Zeit läuft in der Dynamic Island und dort klingelt es am Ende rund eine Minute lang. Tippe darauf oder öffne das Kochbuch, dann ist Ruhe. Ist das iPhone stumm, bleibt sie still.'],
+  island: ['Island klingelt', { live: true, island: true, loud: false }, 'Die Zeit läuft in der Dynamic Island und dort klingelt es am Ende rund eine Minute lang. Danach geht sie von selbst aus. Früher ist Ruhe, wenn du darauf tippst oder das Kochbuch öffnest. Ist das iPhone stumm, bleibt sie still.'],
   laut: ['Auch wenn stumm', { live: true, island: true, loud: true }, 'Die Dynamic Island klingelt, dazu kommt eine laute Meldung, selbst bei stummem iPhone. Dafür muss die App von Home Assistant kritische Hinweise senden dürfen.'],
   ohne: ['Ohne Countdown', { live: false, island: false, loud: false }, 'Es kommt nur am Ende eine Meldung. Der Name des Rezepts steht vorher nicht auf dem Sperrbildschirm.'],
 };
@@ -1775,7 +1775,9 @@ async function tellPhone(timer) {
   if (seconds < 1) return;
   timer.push = 'neu';
   try {
-    timer.push = await api.timerStart({ seconds, phone: phone.id, ...alertOf(phone), label: [timer.dish, timer.label].filter(Boolean).join(', ') });
+    const how = alertOf(phone);
+    timer.push = await api.timerStart({ seconds, phone: phone.id, ...how, label: [timer.dish, timer.label].filter(Boolean).join(', ') });
+    timer.island = how.island && how.live;
     if (!timers.includes(timer)) api.timerStop(timer.push).catch(() => {});   // inzwischen beendet
     else { tick(); if ($('#running')) loadTimers(); }   // zeigt gleich, welches Handy klingelt
   } catch { timer.push = ''; toast('Der Timer läuft hier, aber dein Handy kann sich gerade nicht melden.'); }
@@ -1804,7 +1806,8 @@ function beep() {
 }
 const nameOf = t => [t.label, t.dish].filter(Boolean).join(', ');
 function tick() {
-  timers = timers.filter(t => t.end > Date.now() - 3600_000);
+  // Hat die Island geklingelt, geht der Timer auch hier von selbst weg. Sonst wartet er auf „Beenden“, höchstens eine Stunde.
+  timers = timers.filter(t => t.end > Date.now() - (t.island ? 75_000 : 3600_000));
   store.set('kochbuch-timer', timers.length ? timers : null);
   const box = $('#timers');
   const shown = $$('.timer', box).map(n => Number(n.dataset.id));
