@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -639,7 +639,7 @@ def start_timer(raw):
     if not seconds or not phone.valid(raw.get("phone")):
         raise ApiError(400, "Für diesen Timer fehlt das Handy.")
     timer = {"id": secrets.token_hex(8), "end": now() + seconds * 1000, "length": seconds * 1000, "phone": raw["phone"],
-             "loud": raw.get("loud") is True, "live": raw.get("live") is True, "title": text(raw.get("title"), 60) or "Timer fertig", "label": text(raw.get("label"), 200) or "Fertig"}
+             "loud": raw.get("loud") is True, "live": raw.get("live") is True, "alarm": raw.get("alarm") is True, "title": text(raw.get("title"), 60) or "Timer fertig", "label": text(raw.get("label"), 200) or "Fertig"}
     with timer_wake:
         with session() as con:
             waiting = setting(con, "timers") or []
@@ -655,6 +655,8 @@ def stop_timer(tid):
         with session() as con:
             waiting = setting(con, "timers") or []
             set_setting(con, "timers", [t for t in waiting if t["id"] != tid])
+        if tid in ringing:
+            ringing[tid].set()
         timer_wake.notify()   # von einer Reihe ist jetzt vielleicht der nächste Schritt dran
     for timer in waiting:
         if timer["id"] == tid and timer.get("shown"):
@@ -706,13 +708,72 @@ def hide_live(timer):
         time.sleep(wait)
 
 
+# Ein iPhone spielt den Ton einer Meldung nur einmal. Wie ein Wecker klingelt es, wenn sie immer wieder kommt.
+ALARM_TIMES, ALARM_GAP = 15, 8        # zusammen rund 2 Minuten
+STOP = "KOCHBUCH_STOPP_"
+ringing = {}                          # klingelnde Timer: Kennung und das Signal zum Aufhören
+
+
+def ring_once(timer):
+    alarm = timer.get("alarm")
+    phone.ring(timer["phone"], timer.get("title", "Timer fertig"), timer["label"], timer["loud"],
+               tag=f"kochbuch_alarm_{timer['id']}" if alarm else "", stop=STOP + timer["id"] if alarm else "")
+
+
 def ring(timer):
     for wait in (3, 10, 30, 0):
         try:
-            return phone.ring(timer["phone"], timer.get("title", "Timer fertig"), timer["label"], timer["loud"])
+            ring_once(timer)
+            break
         except (OSError, ValueError) as err:
             print("TIMER-FEHLER", repr(err), flush=True)
             time.sleep(wait)
+    else:
+        return
+    if timer.get("alarm"):
+        ring_on(timer)
+
+
+def ring_on(timer):
+    """Klingelt nach der ersten Meldung weiter, bis jemand stoppt oder die Zeit um ist."""
+    stopped = threading.Event()
+    with timer_wake:
+        ringing[timer["id"]] = stopped
+        if len(ringing) == 1:
+            threading.Thread(target=watch_presses, daemon=True).start()
+    try:
+        for _ in range(ALARM_TIMES - 1):
+            if stopped.wait(ALARM_GAP):
+                break
+            try:
+                ring_once(timer)
+            except (OSError, ValueError) as err:
+                print("TIMER-FEHLER", repr(err), flush=True)
+    finally:
+        with timer_wake:
+            ringing.pop(timer["id"], None)
+    if stopped.is_set():
+        try:
+            phone.hide(timer["phone"], f"kochbuch_alarm_{timer['id']}")
+        except (OSError, ValueError) as err:
+            print("TIMER-FEHLER", repr(err), flush=True)
+
+
+def watch_presses():
+    """Wartet auf „Stopp“, aber nur solange etwas klingelt."""
+    while ringing:
+        try:
+            for action in phone.presses():
+                with timer_wake:
+                    signal = ringing.get(action.removeprefix(STOP)) if action.startswith(STOP) else None
+                    if signal:
+                        signal.set()
+                if not ringing:
+                    return
+        except (OSError, ValueError) as err:
+            if ringing:
+                print("STOPP-FEHLER", repr(err), flush=True)
+        time.sleep(1)
 
 
 def watch_timers():
@@ -1052,7 +1113,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not phone.valid(raw.get("phone")):
                     raise ApiError(400, "Wähle zuerst ein Handy aus.")
                 try:
-                    phone.ring(raw["phone"], "Kochbuch", "So meldet sich ein Timer.", raw.get("loud") is True)
+                    timer = {"id": secrets.token_hex(8), "phone": raw["phone"], "title": "Kochbuch", "label": "So meldet sich ein Timer.",
+                             "loud": raw.get("loud") is True, "alarm": raw.get("alarm") is True}
+                    ring_once(timer)
+                    if timer["alarm"]:
+                        threading.Thread(target=ring_on, args=(timer,), daemon=True).start()
                 except (OSError, ValueError) as err:
                     print("TIMER-FEHLER", repr(err), flush=True)
                     raise ApiError(502, "Home Assistant konnte dieses Handy nicht erreichen.") from None
