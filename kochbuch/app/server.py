@@ -31,7 +31,7 @@ import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.12.2"
+VERSION = "1.12.3"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -970,7 +970,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "api/scale":
             with session() as con:
                 chosen, fine = setting(con, "scale"), setting(con, "scale_fine")
-            return self.reply(200, {"chosen": chosen or "", "fine": fine or "", "sensors": scale.sensors()})
+            try:
+                found, away = scale.sensors(), False
+            except ApiError:   # die gewählte Waage bleibt trotzdem bekannt
+                found, away = [], True
+            return self.reply(200, {"chosen": chosen or "", "fine": fine or "", "sensors": found, "away": away})
         if path in ("api/scale/now", "api/scale/fine"):
             with session() as con:
                 chosen = setting(con, "scale" if path.endswith("now") else "scale_fine")

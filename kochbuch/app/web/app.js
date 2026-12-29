@@ -1235,13 +1235,20 @@ const FINE_MAX = 30;                 // Gramm. Ein Schälchen muss auf eine 100-
 const onFine = goal => Boolean(scale?.fine) && (!scale.chosen || goal <= FINE_MAX);
 const twoScales = () => Boolean(scale?.fine && scale.chosen);
 async function pickScale() {
-  if (scale) paintScale();
+  paintScale(true);
   const before = JSON.stringify(scale);
   await loadScale();
-  if (scale && JSON.stringify(scale) !== before && !document.activeElement?.matches('#f-scale, #f-fine')) paintScale();
+  if ((!scale || scale.away || JSON.stringify(scale) !== before) && !document.activeElement?.matches('#f-scale, #f-fine')) paintScale();
 }
-function paintScale() {
-  if (!$('#scale')) return;
+// Der Abschnitt steht immer da. Fehlt die Verbindung, sagt er das, statt zu verschwinden.
+function paintScale(loading) {
+  if (!$('#scale') || !api.scale) return;
+  if (!scale || scale.away) {
+    const known = scale?.chosen || scale?.fine;
+    $('#scale').innerHTML = `<section class="tip plainbox"><h2>Küchenwaage</h2>${loading ? '<p>Einen Moment, die Waagen werden gesucht.</p>' : `<p>Die Waagen lassen sich gerade nicht aus Home Assistant laden.${known ? ' Deine gewählte Waage bleibt gespeichert.' : ''}</p><div class="acts"><button class="btn" id="scaleagain">Nochmal versuchen</button></div>`}</section>`;
+    if ($('#scaleagain')) $('#scaleagain').onclick = pickScale;
+    return;
+  }
   const { sensors, chosen, fine } = scale;
   const pick = (id, name, value, none) => {
     const gone = value && !sensors.some(s => s.id === value);
