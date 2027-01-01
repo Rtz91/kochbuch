@@ -1,7 +1,7 @@
 'use strict';
 /* Kochbuch: Oberfläche ohne Framework.
    Ansichten hängen am Hash: (leer) Übersicht, #plus Hinzufügen, #pizzen Pizza-Seite, #pizza Teigrechner, #r-ID Rezept, #koch-ID Kochansicht, #neu, #edit-ID,
-   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #https sichere Verbindung, #waage Küchenwaage, #papierkorb */
+   #woche oder #woche-DATUM Wochenplan, #einkauf Einkaufsliste, #kauf-ID und #kauf-DATUM Zutaten auswählen, #ki Rezeptideen, #zettel Einkaufszettel auswerten, #mehr, #timer laufende Timer, #https sichere Verbindung, #waage Küchenwaage, #ofen Pizzaofen, #papierkorb */
 
 if (window !== top) document.documentElement.classList.add('framed');
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -20,6 +20,7 @@ const ICONS = {
   clock: 'M12 7a7 7 0 100 14 7 7 0 000-14zM12 10.500V14l2 1.500M9.500 3h5',
   dice: 'M5 4h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
   pizza: 'M12 21L3.500 6.500C9 3 15 3 20.500 6.500zM5.200 9.400c4.500-2.500 9.100-2.500 13.600 0M10 12h.01M13.500 14h.01',
+  flame: 'M12 3c.5 3.500 5.500 5.500 5.500 11a5.500 5.500 0 01-11 0c0-2.200 1-3.800 2.300-5 .2 1.700 1 2.600 1.900 3C10.300 9 10.500 5.500 12 3z',
   camera: 'M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1zM12 10a3.500 3.500 0 100 7 3.500 3.500 0 000-7z',
 };
 Object.assign(ICONS, {
@@ -38,7 +39,7 @@ Object.assign(ICONS, {
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ---------- Server ---------- */
-const APP = '1.8.0';                // gleiche Nummer wie VERSION in server.py
+const APP = '1.13.0';               // gleiche Nummer wie VERSION in server.py
 const noNet = () => Object.assign(new Error('Keine Verbindung zum Kochbuch. Bist du im Heimnetz?'), { offline: true });
 const serverApi = {
   // Unterwegs wartet der Browser mitunter eine Minute auf die Adresse von zu Hause. Eine kurze Anfrage klärt das schneller.
@@ -114,6 +115,12 @@ const serverApi = {
   setClimate(id) { return this.call('PUT', 'api/climate', { id }); },
   https() { return this.call('GET', 'api/https'); },
   setHttps(host) { return this.call('PUT', 'api/https', { host }); },
+  oven() { return this.call('GET', 'api/oven'); },
+  ovenNow() { return this.call('GET', 'api/oven/now'); },
+  setOven(sensor) { return this.call('PUT', 'api/oven', { sensor }); },
+  ovenStart(oven) { return this.call('POST', 'api/oven', oven); },
+  ovenAgain() { return this.call('POST', 'api/oven/timer'); },
+  ovenStop() { return this.call('DELETE', 'api/oven'); },
   phones() { return this.call('GET', 'api/phones'); },
   phoneTest(phone, loud) { return this.call('POST', 'api/phones/test', { phone, loud }); },
   phoneQuiet(phone) { return this.call('POST', 'api/phones/quiet', { phone }); },
@@ -1401,6 +1408,83 @@ async function scalePage() {
   paint();
   read();
 }
+/* ---------- Pizzaofen ----------
+   Der Server misst und führt die Karte auf dem Sperrbildschirm nach. Diese Ansicht zeigt nur denselben Stand. */
+let oven = null;                     // zuletzt bekannte Auswahl und Fühler
+async function ovenPage() {
+  mount(`<header class="ehead"><div><button class="round" id="cancel" aria-label="Zurück">${icon('back')}</button><h1>Pizzaofen</h1></div></header><main class="edit" id="ofen"><p class="hint">Einen Moment, das Thermometer wird gesucht.</p></main>`);
+  $('#cancel').onclick = () => goBack('pizzen');
+  const box = $('#ofen');
+  try { [oven] = await Promise.all([api.oven(), phones ? null : api.phones().then(p => { phones = p; }).catch(() => {})]); } catch (err) {
+    if (!box.isConnected) return;
+    box.innerHTML = `<section class="tip plainbox"><h2>Gerade nicht erreichbar</h2><p>${esc(err.message)}</p><div class="acts"><button class="btn" id="o-again">Nochmal versuchen</button></div></section>`;
+    $('#o-again').onclick = ovenPage;
+    return;
+  }
+  if (!box.isConnected) return;
+  const { sensors, sensor } = oven, gone = sensor && !sensors.some(s => s.id === sensor);
+  if (!sensors.length && !gone) {
+    box.innerHTML = `<section class="tip plainbox noscale">${icon('flame')}<h2>Noch kein Thermometer</h2><p>Sobald dein Ofenthermometer in Home Assistant eingerichtet ist, erscheint es hier. Für das von Ooni gibt es dort eine fertige Erweiterung.</p><a class="btn main" href="https://github.com/RookieIVG/ha-ooni" target="_blank" rel="noopener noreferrer">Erweiterung ansehen</a></section>`;
+    return;
+  }
+  const mine = store.get('handy');
+  box.innerHTML = `<section class="heat" id="o-card" data-state="wait"><small id="o-top" role="status"></small><output id="o-now">– °C</output><small id="o-sub"></small><i><b id="o-bar"></b></i></section>
+    <div id="o-run" hidden><button class="btn main wide" id="o-timer">Timer neu starten</button><button class="btn wide" id="o-stop">Beenden</button></div>
+    <form id="o-form" novalidate hidden>
+      <div class="own two"><label class="f" for="o-goal"><span>Wunsch in °C</span><input id="o-goal" inputmode="numeric" autocomplete="off" maxlength="3" value="${oven.target}"></label><label class="f" for="o-min"><span>Timer in Min.</span><input id="o-min" inputmode="numeric" autocomplete="off" maxlength="3" value="${oven.minutes || ''}" placeholder="Ohne"></label></div>
+      <label class="f" for="o-sensor"><span>Thermometer</span><select id="o-sensor"><option value="">Bitte wählen</option>${gone ? `<option value="${esc(sensor)}" selected>${esc(sensor)} (nicht gefunden)</option>` : ''}${sensors.map(s => `<option value="${esc(s.id)}" ${s.id === sensor ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      ${mine?.id ? '' : '<p class="hint">Damit die Temperatur auf dem Sperrbildschirm erscheint, wähle einmal dein Handy unter <a href="#timer">Timer</a>.</p>'}
+      <button class="btn main wide" ${mine?.id ? '' : 'disabled'}>Auf dem Sperrbildschirm zeigen</button>
+      <p class="hint">Die Anzeige ist gelb, bis die Wunschtemperatur erreicht ist. Dann wird sie rot, und der Timer startet von selbst.</p>
+    </form>`;
+  let temp = null, run = oven.run, problem = '', end = 0;
+  const paint = () => {
+    const goal = run?.target || Number($('#o-goal').value) || 0, live = temp != null, left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    $('#o-card').dataset.state = run?.reached ? 'hot' : run ? 'heat' : live ? '' : 'wait';
+    $('#o-now').textContent = live ? `${Math.round(temp)} °C` : '– °C';
+    $('#o-top').textContent = problem || (!live ? 'Keine Verbindung zum Thermometer' : run?.reached ? `${goal} °C erreicht` : run ? `Ziel ${goal} °C` : 'Jetzt im Ofen');
+    $('#o-sub').textContent = run?.left && left ? `Timer ${countdown(left)}` : run?.done || (run?.left && !left) ? 'Timer fertig' : run && !run.reached && live ? `Noch ${Math.max(1, Math.round(goal - temp))} °C` : '';
+    $('#o-bar').style.width = `${live && goal ? Math.min(100, Math.max(0, temp / goal * 100)) : 0}%`;
+    $('#o-form').hidden = Boolean(run); $('#o-run').hidden = !run;
+    $('#o-timer').hidden = !run?.reached || !run.minutes;
+  };
+  const take = next => { run = next; end = run?.left ? Date.now() + run.left * 1000 : 0; paint(); };
+  const read = async () => {
+    try { const now = await api.ovenNow(); temp = now.temp; problem = ''; if (!busy) take(now.run); } catch (err) { temp = null; problem = err.message; }
+    if (box.isConnected) paint();
+  };
+  let busy = false;
+  const act = async (work, done) => {
+    if (busy) return;
+    busy = true;
+    try { take(await work()); if (done) toast(done); } catch (err) { toast(err.message); } finally { busy = false; }
+    read();
+  };
+  $('#o-form').onsubmit = e => {
+    e.preventDefault();
+    const [target, minutes] = ['#o-goal', '#o-min'].map(q => { const v = $(q).value.trim(); return /^\d*$/.test(v) ? Number(v) : NaN; });
+    if (!(target >= 30 && target <= 600)) { toast('Trag eine Wunschtemperatur zwischen 30 und 600 °C ein.'); return; }
+    if (!(minutes >= 0 && minutes <= 600)) { toast('Der Timer läuft höchstens 600 Minuten.'); return; }
+    if (!$('#o-sensor').value) { toast('Wähle zuerst das Thermometer aus.'); return; }
+    document.activeElement?.blur();
+    act(() => api.ovenStart({ sensor: $('#o-sensor').value, target, minutes, phone: mine.id, loud: alertOf(mine).loud }), 'Läuft. Du kannst das Handy jetzt sperren.');
+  };
+  $('#o-goal').oninput = paint;
+  $('#o-sensor').onchange = e => act(async () => { await api.setOven(e.target.value); temp = null; return run; });
+  $('#o-timer').onclick = () => act(() => api.ovenAgain(), 'Timer läuft wieder');
+  $('#o-stop').onclick = () => act(async () => { await api.ovenStop(); return null; });
+  take(run);
+  // Ein gefundenes Ooni ist schon vorgewählt, der Server soll es dann auch lesen.
+  if (sensor && !gone && !run) await api.setOven(sensor).catch(() => {});
+  let turn = 0;
+  const loop = () => {
+    if (!box.isConnected || !$('#o-card')) return;
+    if (document.visibilityState === 'visible') { paint(); if (turn++ % 3 === 0) read(); }
+    setTimeout(loop, 1000);
+  };
+  loop();
+}
+
 /* Wie sich ein Timer am Ende meldet. Eine Auswahl setzt alle drei Angaben. Wer noch nichts gewählt hat, behält seine alten. */
 const ENDINGS = {
   kurz: ['Eine Meldung', { live: true, island: false, loud: false }, 'Die Zeit läuft auf dem Sperrbildschirm und in der Dynamic Island. Am Ende kommt eine Meldung mit Ton.'],
@@ -2325,6 +2409,7 @@ function pizzaPage() {
     <section class="tip plainbox"><h2>${known ? 'Dein Teig' : 'Pizzateig'}</h2><p>${esc(what)}</p>
       <dl class="facts">${[['Mehl', d.flour, 'g'], ['Wasser', d.water, 'ml'], ['Salz', d.salt, 'g'], [LEAVEN[p.leaven].part, d.lift, 'g'], ...(d.oil ? [['Olivenöl', d.oil, 'g']] : [])].map(([n, v, u]) => `<div><dt>${n}</dt><dd>${grams(v)} ${u}</dd></div>`).join('')}</dl>
       <a class="btn main wide" href="#pizza">${icon('pizza')}Teig berechnen</a></section>
+    ${api.oven ? `<nav class="menu"><a href="#ofen">${icon('flame')}<span><b>Pizzaofen</b><small>Temperatur live, Timer ab Wunschtemperatur</small></span></a></nav>` : ''}
     ${planned ? `<details class="extra" id="ablauf"><summary><span><b>${esc(soon[1])}</b><small>Nächster Schritt: ${clock(soon[0])}</small></span></summary><ol class="times">${planned.map(([t, step]) => `<li class="${t < Date.now() ? 'past' : ''}"><time>${clock(t)}</time><span>${esc(step)}</span></li>`).join('')}</ol><button type="button" class="btn wide" id="stopplan">Ablauf beenden</button></details>` : ''}
     ${group('Pizzarezepte', about.filter(r => !isDough(r)))}${group('Teige', about.filter(isDough), doughLine)}
     ${about.length ? '' : '<h2 class="share">Pizzarezepte</h2>'}<p class="hint" id="pizzahint">Hier erscheint jedes Rezept mit „Pizza“ im Namen, in den Kategorien oder den Stichworten.</p>
@@ -2715,13 +2800,14 @@ function render() {
   else if (hash === 'timer') timerPage();
   else if (hash === 'https' && api.https) securePage();
   else if (hash === 'waage') scalePage();
+  else if (hash === 'ofen' && api.oven) ovenPage();
   else if (hash === 'neu') edit(null);
   else if (kind === 'edit') edit(r);
   else if (kind === 'koch' && stepsOf(r).length) cook(r);
   else if (r) detail(r);
   else home();
   reusePhotos();
-  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer', 'waage', 'https'].includes(hash) ? hash : '';
+  const key = kind || planned || ['neu', 'plus', 'zettel', 'pizza', 'pizzen', 'ki', 'woche', 'einkauf', 'mehr', 'papierkorb', 'timer', 'waage', 'ofen', 'https'].includes(hash) ? hash : '';
   if (key !== last || key) scrollTo(0, key ? 0 : view.scroll);
   last = key;
 }
@@ -2734,7 +2820,7 @@ addEventListener('hashchange', moved);
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   if (/^#(koch-|waage)/.test(location.hash)) { stayAwake(true); return; }
-  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer|https)/.test(location.hash) || $('#ask').open) return;
+  if (/^#(neu|plus|zettel|pizza|ki|edit-|kauf-|mehr|papierkorb|timer|ofen|https)/.test(location.hash) || $('#ask').open) return;
   if (location.hash === '#einkauf') { loadShop(); return; }
   const state = () => JSON.stringify([recipes, plan, loadError]), before = state(), hash = location.hash;
   await refresh();

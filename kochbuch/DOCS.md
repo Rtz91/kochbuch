@@ -78,6 +78,20 @@ Unter **Mehr > Sichere Verbindung** richtest du HTTPS im Heimnetz ein, einmal je
 
 Beide Adressen funktionieren weiter und nutzen denselben Port. Das Zertifikat gilt nur für Adressen im Heimnetz. Der Schlüssel liegt im Datenordner der App und damit auch in den Backups von Home Assistant, aber nicht in der Sicherung, die du im Kochbuch herunterlädst. Bekommt Home Assistant eine andere Adresse, öffne die Seite unter der neuen Adresse noch einmal, ein neues Zertifikat fürs Handy ist dafür nicht nötig.
 
+## Pizzaofen
+
+Das Kochbuch zeigt die Temperatur deines Ofens auf dem Sperrbildschirm und in der Dynamic Island. Solange der Ofen aufheizt, ist die Karte gelb. Ist die Wunschtemperatur erreicht, meldet sich das Handy, die Karte wird rot und der eingestellte Timer startet von selbst.
+
+Für das **Ooni Digital Temperature Hub** braucht Home Assistant eine [Erweiterung über HACS](https://github.com/RookieIVG/ha-ooni). Sie kommt nicht von uns und auch nicht von Ooni. Jedes andere Thermometer mit einem Sensor in °C oder °F geht auch.
+
+1. In HACS über das Menü oben rechts **Benutzerdefinierte Repositories** `https://github.com/RookieIVG/ha-ooni` als **Integration** hinzufügen, installieren und Home Assistant neu starten.
+2. Die Ooni-App auf allen Handys ganz schließen, denn das Thermometer verbindet sich immer nur mit einem Gerät. Thermometer einschalten, dann unter **Einstellungen > Geräte & Dienste** hinzufügen.
+3. Im Kochbuch **Pizza > Pizzaofen** öffnen, Wunschtemperatur und Minuten eintragen und **Auf dem Sperrbildschirm zeigen** antippen. Das Handy wählst du einmal unter **Mehr > Timer**.
+
+Home Assistant muss das Thermometer per Bluetooth erreichen. Steht der Ofen zu weit weg, hilft ein Bluetooth-Proxy mit ESPHome in der Nähe.
+
+Die Karte ändert sich in Schritten von etwa 10 °C und frühestens alle 30 Sekunden, weil Apple und Home Assistant die Zahl der Meldungen begrenzen. Genauer und schneller siehst du die Temperatur im Kochbuch. Ohne Messwert endet die Anzeige nach 30 Minuten, sonst nach 8 Stunden. Die Dynamic Island bleibt immer schwarz, das gibt Apple vor.
+
 ## Küchenwaage
 
 Eine Bluetooth-Waage zeigt beim Kochen live an, wie viel noch fehlt. Eingebunden wird sie in Home Assistant, das Kochbuch liest nur den Gewichtssensor. Damit geht jede Waage, die dort einen Sensor in g, kg, oz oder lb liefert.

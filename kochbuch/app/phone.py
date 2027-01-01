@@ -53,5 +53,15 @@ def ring_live(name, tag, title, icon):
     importer.home_assistant("POST", f"services/notify/{name}", {"title": title, "message": "Fertig", "data": data})
 
 
+def show_oven(name, tag, message, card, silent):
+    """Temperatur vom Pizzaofen auf dem Sperrbildschirm. Ohne silent macht sich das Handy bemerkbar."""
+    data = {"tag": tag, "live_update": True, **card, "alert_once": True}
+    if silent:
+        data["silent"] = True
+    if panel := importer.panel():
+        data["url"] = f"/{panel}"
+    importer.home_assistant("POST", f"services/notify/{name}", {"title": "Pizzaofen", "message": message, "data": data})
+
+
 def hide(name, tag):
     importer.home_assistant("POST", f"services/notify/{name}", {"message": "clear_notification", "data": {"tag": tag}})

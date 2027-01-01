@@ -25,13 +25,14 @@ from urllib.parse import unquote, urlsplit
 
 import importer
 import climate
+import oven
 import phone
 import scale
 import secure
 import shopping
 from errors import ApiError
 
-VERSION = "1.12.3"
+VERSION = "1.13.0"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PORT = int(os.environ.get("PORT", "8099"))
 HERE = Path(__file__).resolve().parent
@@ -790,6 +791,160 @@ def watch_timers():
             threading.Thread(target=show_live, args=(timer,), daemon=True).start()
 
 
+# --- Pizzaofen ------------------------------------------------------------------
+# Der Server liest das Thermometer, auch wenn das Kochbuch zu ist. Es läuft immer höchstens ein Ofen.
+oven_wake = threading.Condition()
+OVEN_EVERY = 5                                        # Sekunden zwischen zwei Messungen
+OVEN_MAX, OVEN_AWAY = 8 * 3600_000, 30 * 60_000       # danach endet die Anzeige von selbst
+
+
+def oven_state(key="oven_run", value=()):
+    """Liest oder speichert den laufenden Ofen (oven_run) oder die letzte Auswahl (oven)."""
+    with session() as con:
+        if value != ():
+            set_setting(con, key, value)
+        return setting(con, key)
+
+
+def oven_public(run):
+    if not run:
+        return None
+    left = max(0, round((run["end"] - now()) / 1000)) if run["end"] else 0
+    return {**{k: run[k] for k in ("id", "target", "minutes", "phone")}, "reached": bool(run["reached"]),
+            "left": left, "done": bool(run["end"]) and not left}
+
+
+def start_oven(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    target, minutes = number(raw.get("target"), 0, 600, 0), number(raw.get("minutes"), 0, 600, 0)
+    sensor = text(raw.get("sensor"), 300)
+    if target < 30:
+        raise ApiError(400, "Trag eine Wunschtemperatur zwischen 30 und 600 °C ein.")
+    if not re.fullmatch(r"sensor\.[a-z0-9_]+", sensor):
+        raise ApiError(400, "Wähle zuerst das Thermometer aus.")
+    if not phone.valid(raw.get("phone")):
+        raise ApiError(400, "Wähle zuerst dein Handy aus.")
+    run = {"id": f"ofen_{secrets.token_hex(6)}", "sensor": sensor, "target": target, "minutes": minutes,
+           "phone": raw["phone"], "loud": raw.get("loud") is True, "start": now(), "temp": None, "seen": now(),
+           "reached": 0, "end": 0, "timer": "", "sent": "", "sent_temp": None, "tried": 0, "failed": False, "count": 0,
+           "rang": False}
+    with oven_wake:
+        if oven_state():
+            raise ApiError(409, "Der Ofen wird schon beobachtet.")
+        oven_state("oven", {"sensor": sensor, "target": target, "minutes": minutes})
+        oven_state(value=run)
+        oven_wake.notify()
+    return run
+
+
+def stop_oven():
+    with oven_wake:
+        run = oven_state()
+        oven_state(value=None)
+    if run:
+        end_oven(run)
+
+
+def end_oven(run):
+    if run["timer"] and run["end"] > now():
+        stop_timer(run["timer"])
+    threading.Thread(target=hide_live, args=(run,), daemon=True).start()
+
+
+def oven_timer(run):
+    """Startet den eingestellten Timer. Das Klingeln am Ende übernehmen die normalen Timer, den Countdown zeigt die Ofenkarte."""
+    try:
+        run["timer"] = start_timer({"seconds": run["minutes"] * 60, "phone": run["phone"], "loud": run["loud"],
+                                    "label": "Pizzaofen"})
+        run["end"] = now() + run["minutes"] * 60_000
+    except ApiError as err:
+        print("OFEN-FEHLER", err.body, flush=True)
+        run["timer"], run["end"] = "", 0
+
+
+def again_oven():
+    """Derselbe Timer noch einmal, zum Beispiel für die nächste Pizza."""
+    with oven_wake:
+        run = oven_state()
+        if not run or not run["reached"] or not run["minutes"]:
+            raise ApiError(409, "Gerade wartet kein Timer.")
+        if run["timer"] and run["end"] > now():
+            stop_timer(run["timer"])
+        oven_timer(run)
+        if not run["end"]:
+            raise ApiError(429, "Es laufen schon sehr viele Timer.")
+        oven_state(value=run)
+        oven_wake.notify()
+
+
+def measure_oven():
+    """Eine Messung: Ziel prüfen, Timer starten und die Karte auf dem Handy nachführen."""
+    run = oven_state()
+    if not run:
+        return
+    try:
+        temp = oven.reading(run["sensor"])
+    except ApiError:
+        temp = None
+    kept = run["id"]
+    with oven_wake:
+        run, at = oven_state(), now()
+        if not run or run["id"] != kept:
+            return   # inzwischen beendet
+        if temp is not None:
+            run["temp"], run["seen"] = temp, at
+            if not run["reached"] and temp >= run["target"]:
+                run["reached"] = at
+                if run["minutes"]:
+                    oven_timer(run)
+        # Jemand hat den Timer auf der Timer-Seite beendet. Kurz vor Schluss ist er dort von selbst weg.
+        if run["timer"] and at < run["end"] - 3000 and run["timer"] not in [t["id"] for t in oven_state("timers") or []]:
+            run["timer"], run["end"] = "", 0
+        over = at - run["start"] > OVEN_MAX or (at - run["seen"] > OVEN_AWAY and at > run["end"])
+        oven_state(value=None if over else run)
+    if over:
+        return end_oven(run)
+    state, message, card = oven.card(run, now())
+    if oven.due(run, state, now()):
+        send_oven(run, state, message, card)
+
+
+def send_oven(run, state, message, card):
+    alarm = bool(run["reached"]) and not run["rang"]
+    with live_order:
+        if (oven_state() or {}).get("id") != run["id"]:
+            return
+        try:
+            phone.show_oven(run["phone"], f"kochbuch_{run['id']}", message, card, silent=not alarm)
+            failed = False
+        except (OSError, ValueError) as err:
+            print("OFEN-FEHLER", repr(err), flush=True)
+            failed = True
+    if alarm and not failed and run["loud"]:   # die Live-Aktivität bleibt bei stummem iPhone still
+        about = {"phone": run["phone"], "title": "Pizzaofen", "label": f"{run['target']} °C erreicht", "loud": True}
+        threading.Thread(target=ring, args=(about,), daemon=True).start()
+    with oven_wake:
+        latest = oven_state()
+        if latest and latest["id"] == run["id"]:
+            latest.update(tried=now(), failed=failed)
+            if not failed:
+                latest.update(sent=state, sent_temp=run["temp"], count=run["count"] + 1, rang=run["rang"] or alarm)
+            oven_state(value=latest)
+
+
+def watch_oven():
+    while True:
+        with oven_wake:
+            while not oven_state():
+                oven_wake.wait(60)
+        try:
+            measure_oven()
+        except Exception as err:  # noqa: BLE001 - die nächste Messung soll trotzdem kommen
+            print("OFEN-FEHLER", repr(err), flush=True)
+        with oven_wake:
+            oven_wake.wait(OVEN_EVERY)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "Kochbuch"
@@ -979,6 +1134,15 @@ class Handler(BaseHTTPRequestHandler):
             with session() as con:
                 chosen = setting(con, "scale" if path.endswith("now") else "scale_fine")
             return self.reply(200, scale.reading(chosen))
+        if path == "api/oven":
+            last, run = oven_state("oven") or {}, oven_state()
+            found = oven.sensors()
+            return self.reply(200, {"sensor": last.get("sensor") or oven.guess(found), "target": last.get("target") or 400,
+                                    "minutes": last.get("minutes", 15), "sensors": found, "run": oven_public(run)})
+        if path == "api/oven/now":
+            run = oven_state()
+            sensor = (run or oven_state("oven") or {}).get("sensor")
+            return self.reply(200, {"temp": oven.reading(sensor) if sensor else None, "run": oven_public(run)})
         if path == "api/phones":
             return self.reply(200, phone.phones())
         if path == "api/backup":
@@ -1092,6 +1256,23 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "Diesen Sensor gibt es in Home Assistant nicht.")
                 with session() as con:
                     set_setting(con, "climate", wanted or None)
+                self.reply(200, {"ok": True})
+            case ("PUT", "api", "oven"):
+                raw = self.json()
+                wanted = text(raw.get("sensor") if isinstance(raw, dict) else "", 300)
+                if wanted and wanted not in [s["id"] for s in oven.sensors()]:
+                    raise ApiError(400, "Dieses Thermometer gibt es in Home Assistant nicht.")
+                oven_state("oven", {**(oven_state("oven") or {}), "sensor": wanted})
+                self.reply(200, {"ok": True})
+            case ("POST", "api", "oven"):
+                self.reply(201, oven_public(start_oven(self.json())))
+            case ("POST", "api", "oven", "timer"):
+                self.json()
+                again_oven()
+                self.reply(200, oven_public(oven_state()))
+            case ("DELETE", "api", "oven"):
+                self.json()
+                stop_oven()
                 self.reply(200, {"ok": True})
             case ("PUT", "api", "scale"):
                 raw = self.json()
@@ -1290,5 +1471,6 @@ if __name__ == "__main__":
     setup()
     importer.tidy()
     threading.Thread(target=watch_timers, daemon=True).start()
+    threading.Thread(target=watch_oven, daemon=True).start()
     print(f"Kochbuch läuft auf Port {PORT}, Daten in {DATA}", flush=True)
     Server(("0.0.0.0", PORT), Handler).serve_forever()
