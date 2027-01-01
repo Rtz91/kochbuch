@@ -88,7 +88,7 @@ Für das **Ooni Digital Temperature Hub** braucht Home Assistant eine [Erweiteru
 2. Die Ooni-App auf allen Handys ganz schließen, denn das Thermometer verbindet sich immer nur mit einem Gerät. Thermometer einschalten, dann unter **Einstellungen > Geräte & Dienste** hinzufügen.
 3. Im Kochbuch **Pizza > Pizzaofen** öffnen, Wunschtemperatur und Minuten eintragen und **Auf dem Sperrbildschirm zeigen** antippen. Das Handy wählst du einmal unter **Mehr > Timer**.
 
-Home Assistant muss das Thermometer per Bluetooth erreichen. Steht der Ofen zu weit weg, hilft ein Bluetooth-Proxy mit ESPHome in der Nähe.
+Home Assistant muss das Thermometer per Bluetooth erreichen. Steht der Ofen zu weit weg, hilft ein Bluetooth-Proxy mit ESPHome in der Nähe. Der NanoC6 für die Küchenwaage kann das mit der aktuellen [waage.yaml](https://github.com/Rtz91/kochbuch/blob/main/esphome/waage.yaml) nebenbei.
 
 Die Karte ändert sich in Schritten von etwa 10 °C und frühestens alle 30 Sekunden, weil Apple und Home Assistant die Zahl der Meldungen begrenzen. Genauer und schneller siehst du die Temperatur im Kochbuch. Ohne Messwert endet die Anzeige nach 30 Minuten, sonst nach 8 Stunden. Die Dynamic Island bleibt immer schwarz, das gibt Apple vor.
 

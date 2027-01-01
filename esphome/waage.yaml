@@ -1,4 +1,5 @@
 # M5Stack NanoC6 liest die HOTO-Küchenwaage QWCFC001 selbst aus, ohne Erweiterung in Home Assistant.
+# Nebenbei ist er eine Bluetooth-Brücke für Home Assistant.
 # Zugangsdaten stehen in ESPHome unter "Secrets", nicht hier:
 #   wifi_ssid und wifi_password, beide in Anführungszeichen
 # Die Waage koppelt der NanoC6 selbst: in Home Assistant auf "Koppeln" tippen.
@@ -30,6 +31,11 @@ ota:
   - platform: esphome
 
 esp32_ble_tracker:
+
+# Zusätzlich eine Bluetooth-Brücke: Home Assistant erreicht darüber Geräte in der Nähe, zum Beispiel das Ooni-Thermometer.
+bluetooth_proxy:
+  active: true
+  connection_slots: 2   # dazu die Waage, mehr als drei Verbindungen zugleich braucht es nicht
 
 ble_client:
   - id: waage
